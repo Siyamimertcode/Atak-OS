@@ -1,0 +1,61 @@
+#include <assert.h>
+#include "desktop.h"
+
+static void test_layout(int w, int h) {
+    ui_rect_t menu = ui_menu_bounds(w,h);
+    assert(menu.y>0 && menu.y+menu.h<h-ui_bottom());
+    ui_open_menu(MENU_APPS);
+    assert(ui_hit_test(w,h,ui_menu,menu.x,menu.y)==UI_MENU_PANEL);
+    for (int i=0; i<=UI_NETWORK; i++) {
+        ui_rect_t r=ui_bar_item(w,h,i);
+        assert(r.x>=0 && r.x+r.w<=w && r.y+r.h<=h);
+        if (i==UI_START && !ui_classic) {
+            assert(ui_hit_test(w,h,0,r.x+r.w/2,r.y+30)==UI_START);
+            assert(ui_hit_test(w,h,0,r.x,r.y)==UI_NONE);
+            assert(ui_hit_test(w,h,0,r.x+r.w-1,r.y+r.h-1)==UI_NONE);
+            continue;
+        }
+        assert(ui_hit_test(w,h,0,r.x,r.y)==i);
+        assert(ui_hit_test(w,h,1,r.x+r.w-1,r.y+r.h-1)==i);
+    }
+    for (int i=0; i<APP_COUNT; i++) {
+        ui_rect_t r=ui_menu_item(w,h,i);
+        assert(ui_hit_test(w,h,1,r.x+20,r.y+20)==i);
+        assert(ui_hit_test(w,h,0,r.x+20,r.y+20)==UI_NONE);
+        assert(ui_hit_test(w,h,1,r.x,r.y+r.h)==UI_MENU_PANEL);
+    }
+    ui_rect_t control=ui_control_item(w,h,1);
+    assert(ui_hit_test(w,h,MENU_CONTROL,control.x,control.y)==UI_CLASSIC);
+    for (int i=0; i<64; i++) {
+        ui_rect_t cell=ui_desktop_cell(h,i);
+        assert(cell.y+cell.h<=h-ui_bottom());
+        for (int j=0; j<i; j++)
+            assert(!ui_contains(ui_desktop_cell(h,j),cell.x,cell.y));
+    }
+}
+
+volatile int gui_needs_redraw;
+
+static void calculate(const char* keys, int expected, int error) {
+    calculator_input('C');
+    while (*keys) calculator_input(*keys++);
+    assert(calc_error==error);
+    if (!error) assert(calc_value==expected);
+}
+
+int main(void) {
+    for (ui_classic=0;ui_classic<=1;ui_classic++) {
+        test_layout(640,480);
+        test_layout(800,600);
+        test_layout(1024,768);
+        test_layout(1280,1024);
+    }
+    assert(calendar_days(2000,2)==29 && calendar_days(2100,2)==28);
+    assert(calendar_first(2026,12)==1 && calendar_first(2024,1)==0);
+    calculate("42*3=",126,0);
+    calculate("8/0=",0,1);
+    calculate("7-12=",-5,0);
+    calculate("9999999999",0,1);
+    calculate("65536*65536=",0,1);
+    return 0;
+}

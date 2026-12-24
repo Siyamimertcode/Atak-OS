@@ -1,0 +1,12 @@
+roadmap.txt
+boot/*.bin
+kernel.bin
+minios.img
+obj/
+plan.md
+atak-os.img
+
+atak-next.img
+atak-user.img
+__pycache__/
+atak-2-user.img
