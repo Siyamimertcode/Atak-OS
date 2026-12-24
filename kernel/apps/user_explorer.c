@@ -57,7 +57,7 @@ static USER_CODE int explorer_append_uint(char* dst, int dst_len, uint32_t value
 
 static USER_CODE int explorer_selected_valid(user_explorer_state_t* state, disk_fs_node_t* out_node) {
     if (!state || state->selected_idx < 0) return 0;
-    return user_fs_get_node_info(state->selected_idx, out_node) == 0;
+    return user_fs_get_node_info(state->selected_idx, out_node) == 0 && out_node->parent_index==state->current_dir;
 }
 
 static USER_CODE void explorer_cancel_modal(user_explorer_state_t* state) {
@@ -178,9 +178,15 @@ static USER_CODE void explorer_delete_selected(user_explorer_state_t* state) {
     if (!explorer_selected_valid(state, &node)) return;
     explorer_build_path_for_idx(state->selected_idx, path, sizeof(path));
     if (path[0] == '\0') return;
-    if (user_fs_delete(path) == 0) {
+    int trash=user_fs_find_node(FS_TRASH);
+    if (trash<0 || user_fs_find_node(path)!=state->selected_idx) return;
+    int result=node.parent_index==trash ? user_fs_delete(path) : user_fs_move(path,FS_TRASH);
+    if (result == 0) {
         state->selected_idx = -1;
         state->dirty = 1;
+    } else {
+        state->modal_input_len=-1;
+        state->dirty=1;
     }
 }
 
@@ -198,8 +204,9 @@ static USER_CODE void explorer_submit_modal(user_explorer_state_t* state) {
         }
         explorer_cancel_modal(state);
     } else if (state->modal_mode == USER_EXPLORER_MODAL_DELETE) {
+        state->modal_input_len=0;
         explorer_delete_selected(state);
-        explorer_cancel_modal(state);
+        if (state->modal_input_len>=0) explorer_cancel_modal(state);
     }
 }
 
@@ -283,6 +290,7 @@ void USER_CODE user_explorer_entry_c(user_explorer_state_t* state) {
                     explorer_go_up(state);
                     break;
                 case USER_EXPLORER_EVT_REFRESH:
+                    state->selected_idx=-1;
                     state->dirty = 1;
                     break;
                 default:

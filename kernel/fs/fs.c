@@ -227,20 +227,28 @@ static int fs_validate() {
     for (int i = 0; i < MAX_FILES; i++) {
         if (dir_cache[i].flags == 0) continue;
         if (dir_cache[i].flags != FS_NODE_FILE && dir_cache[i].flags != FS_NODE_DIR) return 0;
-        if (!fs_is_valid_name(dir_cache[i].name)) return 0;
+        if (dir_cache[i].name[31] || !fs_is_valid_name(dir_cache[i].name)) return 0;
         if (dir_cache[i].parent_index < FS_ROOT_INDEX || dir_cache[i].parent_index >= MAX_FILES) return 0;
         if (dir_cache[i].parent_index >= 0 && dir_cache[dir_cache[i].parent_index].flags != FS_NODE_DIR) return 0;
         if (dir_cache[i].flags == FS_NODE_FILE) {
             uint32_t sectors = node_sector_count(&dir_cache[i]);
             if (dir_cache[i].size > MAX_FILE_SIZE) return 0;
             if (dir_cache[i].size == 0 && sectors != 0) return 0;
-            if (dir_cache[i].size > 0 && sectors == 0) return 0;
+            if (sectors!=(dir_cache[i].size+511)/512) return 0;
+            if (sectors && !dir_cache[i].lba) return 0;
+            for (int j=0;j<i && sectors;j++) {
+                if (dir_cache[j].flags!=FS_NODE_FILE || !dir_cache[j].size) continue;
+                if (dir_cache[i].lba<dir_cache[j].lba+node_sector_count(&dir_cache[j]) &&
+                    dir_cache[j].lba<dir_cache[i].lba+sectors) return 0;
+            }
             if (dir_cache[i].lba != 0 && (dir_cache[i].lba < DATA_START_SECTOR || dir_cache[i].lba + sectors > DATA_END_SECTOR)) {
                 return 0;
             }
         }
         int slow = i;
+        int depth=0;
         while (slow >= 0) {
+            if (slow>=MAX_FILES || ++depth>MAX_FILES) return 0;
             slow = dir_cache[slow].parent_index;
             if (slow == i) return 0;
         }
@@ -296,34 +304,25 @@ void fs_sync() {
         (void)storage_write_sector(DIR_SECTOR + (uint32_t)i, (uint8_t*)dir_cache + (i * 512));
     }
 }
-static void load_dir_cache() {
-    for (int i = 0; i < DIR_SECTOR_COUNT; i++) {
-        if (storage_read_sector(DIR_SECTOR + (uint32_t)i, (uint8_t*)dir_cache + (i * 512)) != 0) {
-            memset((uint8_t*)dir_cache + (i * 512), 0, 512);
-        }
+/* Only an entirely blank directory is a new disk. Never format on read error. */
+int init_fs(void) {
+    int blank=1;
+    for (int i=0;i<DIR_SECTOR_COUNT;i++) {
+        uint8_t* sector=(uint8_t*)dir_cache+i*512;
+        if (storage_read_sector(DIR_SECTOR+i,sector)!=0) return -1;
+        for (int j=0;j<512;j++) if (sector[j]) blank=0;
     }
-}
-void init_fs() {
-#if UINTPTR_MAX > 0xFFFFFFFFU
-    memset(dir_cache, 0, sizeof(dir_cache));
-    current_dir_index = FS_ROOT_INDEX;
-    fs_format();
-    serial_write("[fs] post-format /bin=");
-    serial_write_hex32((uint32_t)fs_find_node("/bin"));
-    serial_write(" /home=");
-    serial_write_hex32((uint32_t)fs_find_node("/home"));
-    serial_write(" /home/user/Desktop=");
-    serial_write_hex32((uint32_t)fs_find_node("/home/user/Desktop"));
-    serial_write_char('\n');
+    current_dir_index=FS_ROOT_INDEX;
+    if (blank) {
+        serial_write_line("[fs] initial format");
+        fs_format();
+    }
+    if (!fs_validate()) return -1;
+    serial_write_line("[fs] mounted");
     fs_sync_packaged_binaries();
-    return;
-#endif
+    return 0;
+}
 
-    load_dir_cache();
-    current_dir_index = FS_ROOT_INDEX;
-    if (!fs_validate()) fs_format();
-    fs_sync_packaged_binaries();
-}
 int fs_create_file(const char* name) {
     char leaf[32];
     leaf[0] = '\0';
@@ -610,10 +609,15 @@ int fs_read_file_raw(const char* name, void* buffer, size_t offset, size_t max_l
     if (idx == -1) return -1;
     return fs_read_file_raw_by_idx(idx, buffer, offset, max_len);
 }
+static int desktop_anchor(int idx) {
+    return idx>=0 && (idx==fs_find_node(FS_TRASH) || idx==fs_find_node("/home/user/Desktop") ||
+                      idx==fs_find_node("/home/user") || idx==fs_find_node("/home"));
+}
+
 int fs_delete_file(const char* name) {
     int idx = fs_find_node(name);
     if (idx < 0) return -1;
-    if (idx >= 0 && dir_cache[idx].flags == FS_NODE_DIR && fs_dir_has_children(idx)) return -1;
+    if (desktop_anchor(idx) || (dir_cache[idx].flags == FS_NODE_DIR && fs_dir_has_children(idx))) return -1;
     if (idx >= 0 && dir_cache[idx].flags == FS_NODE_FILE) {
         uint32_t sectors = node_sector_count(&dir_cache[idx]);
         if (dir_cache[idx].lba != 0 && sectors != 0) fs_zero_sectors(dir_cache[idx].lba, sectors);
@@ -629,7 +633,7 @@ int fs_delete_file(const char* name) {
 }
 int fs_move_file(const char* name, const char* target_dir) {
     int file_idx = fs_find_node(name);
-    if (file_idx == -1) return -1;
+    if (file_idx < 0 || desktop_anchor(file_idx)) return -1;
 
     int target_idx = fs_walk_path(target_dir, 0, 0);
     if (target_idx == FS_INVALID_INDEX) return -1;
@@ -642,13 +646,35 @@ int fs_move_file(const char* name, const char* target_dir) {
     }
     if (fs_find_child(target_idx, dir_cache[file_idx].name, 0) != -1) return -1;
 
-    dir_cache[file_idx].parent_index = target_idx;
+    /* Bytes 0..3 store the sector count. Remember the old parent across boots. */
+    disk_fs_node_t* node=&dir_cache[file_idx];
+    node->reserved[4]=0;
+    if (target_idx>=0 && target_idx==fs_find_node(FS_TRASH)) {
+        node->reserved[4]=1;
+        node->reserved[5]=(uint8_t)(node->parent_index+1);
+    }
+    node->parent_index = target_idx;
     fs_sync();
     return 0;
 }
+int fs_restore(int idx) {
+    int trash=fs_find_node(FS_TRASH);
+    if (trash<0 || idx<0 || idx>=MAX_FILES || !dir_cache[idx].flags ||
+        dir_cache[idx].parent_index!=trash) return -1;
+    disk_fs_node_t* node=&dir_cache[idx];
+    int parent=node->reserved[4]==1 ? (int)node->reserved[5]-1 : fs_find_node("/home/user/Desktop");
+    if (parent>=MAX_FILES || (parent>=0 && dir_cache[parent].flags!=FS_NODE_DIR)) return -1;
+    char source[256],target[256];
+    fs_get_path_by_index(idx,source,sizeof(source));
+    fs_get_path_by_index(parent,target,sizeof(target));
+    if (!target[0] || fs_find_node(target)!=parent || fs_find_node(source)!=idx) return -1;
+    for (int p=parent;p>=0;p=dir_cache[p].parent_index) if (p==trash) return -1;
+    return fs_move_file(source,target);
+}
+
 int fs_rename(const char* path, const char* new_name) {
     int idx = fs_find_node(path);
-    if (idx == -1 || !fs_is_valid_name(new_name)) return -1;
+    if (idx < 0 || desktop_anchor(idx) || !fs_is_valid_name(new_name)) return -1;
     if (fs_find_child(dir_cache[idx].parent_index, new_name, 0) != -1) return -1;
     strncpy(dir_cache[idx].name, new_name, 31);
     dir_cache[idx].name[31] = '\0';

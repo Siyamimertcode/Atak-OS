@@ -2,6 +2,8 @@
 #define FS_H
 #include <stdint.h>
 #include <stddef.h>
+#define FS_TRASH "/home/user/Trash"
+int fs_restore(int idx);
 #define MAX_FILES 64
 #define MAX_FILE_SIZE (8U * 1024U * 1024U)
 #define MAX_TEXT_FILE_SIZE 16384U
@@ -15,7 +17,7 @@ typedef struct {
     int32_t  parent_index; 
     uint8_t  reserved[16];
 } __attribute__((packed)) disk_fs_node_t;
-void init_fs();
+int init_fs(void);
 int fs_create_file(const char* name);
 int fs_create_dir(const char* name);
 int fs_change_dir(const char* name);

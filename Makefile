@@ -122,7 +122,8 @@ $(I386_STAGE2_BIN): $(BOOT_DIR)/stage2.asm $(I386_KERNEL_BIN)
 	$(eval KERNEL_SECS := $(shell echo $$(( ($$(wc -c < $(I386_KERNEL_BIN)) + 511) / 512 ))))
 	$(AS) -DKERNEL_SECTORS=$(KERNEL_SECS) -f bin $< -o $@
 
-$(I386_OBJ_DIR)/drivers/display/vbe.o $(X86_64_OBJ_DIR)/drivers/display/vbe.o: $(UI_ASSETS) kernel/drivers/display/shell.inc kernel/apps/desktop.h kernel/drivers/display/desktop_layout.h
+$(I386_OBJ_DIR)/apps/desktop.o $(X86_64_OBJ_DIR)/apps/desktop.o: kernel/apps/toolkit.inc kernel/apps/desktop.h kernel/drivers/display/desktop_layout.h
+$(I386_OBJ_DIR)/drivers/display/vbe.o $(X86_64_OBJ_DIR)/drivers/display/vbe.o: kernel/drivers/display/tools.inc $(UI_ASSETS) kernel/drivers/display/shell.inc kernel/apps/desktop.h kernel/drivers/display/desktop_layout.h
 $(I386_OBJ_DIR)/drivers/display/vbe.o $(X86_64_OBJ_DIR)/drivers/display/vbe.o: COMMON_CFLAGS += -I$(OBJ_DIR)
 $(I386_OBJ_DIR)/core/kernel.o $(X86_64_OBJ_DIR)/core/kernel.o $(I386_OBJ_DIR)/drivers/display/vbe.o $(X86_64_OBJ_DIR)/drivers/display/vbe.o: $(KERN_DIR)/drivers/display/desktop_layout.h $(KERN_DIR)/drivers/display/ui_theme.h
 
@@ -174,7 +175,7 @@ $(I386_IMAGE): $(I386_BOOT_BIN) $(I386_STAGE2_BIN) $(I386_KERNEL_BIN) $(WALLPAPE
 	@mkdir -p $(dir $@)
 	$(eval KERNEL_SECS := $(shell echo $$(( ($$(wc -c < $(I386_KERNEL_BIN)) + 511) / 512 + 1 ))))
 	@echo "[INFO] i386 kernel sector size: $(KERNEL_SECS)"
-	dd if=/dev/zero of=$@ bs=512 count=32768 2>/dev/null
+	dd if=/dev/zero of=$@ bs=1M count=16 2>/dev/null
 	dd if=$(I386_BOOT_BIN) of=$@ bs=512 seek=0 conv=notrunc 2>/dev/null
 	dd if=$(I386_STAGE2_BIN) of=$@ bs=512 seek=1 conv=notrunc 2>/dev/null
 	dd if=$(I386_KERNEL_BIN) of=$@ bs=512 seek=18 conv=notrunc 2>/dev/null
@@ -229,7 +230,7 @@ $(X86_64_BOOT_BIN): $(BOOT_DIR)/boot.asm $(X86_64_STAGE2_BIN)
 
 $(X86_64_IMAGE): $(X86_64_BOOT_BIN) $(X86_64_STAGE2_BIN) $(X86_64_KERNEL_BIN) $(WALLPAPER) $(DOCK)
 	@mkdir -p $(dir $@)
-	dd if=/dev/zero of=$@ bs=512 count=32768 2>/dev/null
+	dd if=/dev/zero of=$@ bs=1M count=16 2>/dev/null
 	dd if=$(X86_64_BOOT_BIN) of=$@ bs=512 seek=0 conv=notrunc 2>/dev/null
 	dd if=$(X86_64_STAGE2_BIN) of=$@ bs=512 seek=1 conv=notrunc 2>/dev/null
 	dd if=$(X86_64_KERNEL_BIN) of=$@ bs=512 seek=18 conv=notrunc 2>/dev/null

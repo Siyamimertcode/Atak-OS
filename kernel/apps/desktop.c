@@ -25,7 +25,22 @@ char ui_filter[48];
 int calendar_month, calendar_year, file_offset;
 uint32_t probe_ip;
 int probe_status;
-browser_t browser;
+int workspace, app_space[APP_COUNT];
+unsigned char shortcut_slots[DESKTOP_SHORTCUTS]={1,2,3,4,5,0};
+browser_t tabs[TAB_COUNT];
+int current_tab;
+web_list_t favorites, recent;
+int ui_widget=1, ui_motion=1, ui_light, ui_quiet, settings_page;
+char notifications[6][96];
+uint32_t notice_tick;
+
+void ui_notify(const char* message) {
+    for (int i=5;i>0;i--) strcpy(notifications[i],notifications[i-1]);
+    strncpy(notifications[0],message,95);
+    notifications[0][95]=0;
+    notice_tick=timer_ticks;
+    gui_needs_redraw=1;
+}
 
 static void erase(char* text) {
     int end = strlen(text);
@@ -147,15 +162,89 @@ static void web_error(const char* message) {
     gui_needs_redraw=1;
 }
 
+#define FAVORITES "/home/user/favorites.txt"
+#define RECENT "/home/user/recent.txt"
+
+static void load_list(web_list_t* list,const char* path) {
+    static char text[2881];
+    if (fs_read_file(path,text,sizeof(text))) return;
+    char* start=text;
+    for (char* p=text;*p && list->count<12;p++) {
+        if (*p=='\r') return;
+        if (*p!='\n') continue;
+        *p=0;
+        if (p>start && p-start<240) strcpy(list->items[list->count++],start);
+        start=p+1;
+    }
+}
+
+static void update_list(web_list_t* list,const char* path,const char* address,int toggle) {
+    if (!*address) return;
+    int found=0;
+    for (int i=0;i<list->count;i++) if (!strcmp(list->items[i],address)) {
+        for (int j=i+1;j<list->count;j++) strcpy(list->items[j-1],list->items[j]);
+        list->count--;
+        found=1;
+        break;
+    }
+    if (!toggle || !found) {
+        if (list->count<12) list->count++;
+        for (int i=list->count-1;i>0;i--) strcpy(list->items[i],list->items[i-1]);
+        strcpy(list->items[0],address);
+    }
+    static char text[2881];
+    int pos=0;
+    for (int i=0;i<list->count;i++) {
+        strcpy(text+pos,list->items[i]);
+        pos+=strlen(list->items[i]);
+        text[pos++]='\n';
+    }
+    text[pos]=0;
+    if (fs_write_file(path,text)) ui_notify("Liste diske yazılamadı");
+    else if (toggle) ui_notify(found?"Favorilerden çıkarıldı":"Favorilere eklendi");
+}
+
+static void save_page(void) {
+    static char text[MAX_TEXT_FILE_SIZE];
+    if (!browser.count) { ui_notify("Önce bir sayfa açın"); return; }
+    int len=0;
+    for (int i=0;i<browser.count;i++) {
+        const char* line=browser.rows[i].label;
+        if (len+strlen(line)+2>sizeof(text)) { ui_notify("Sayfa metni çok uzun"); return; }
+        strcpy(text+len,line);
+        len+=strlen(line);
+        text[len++]='\n';
+    }
+    text[len]=0;
+    char path[]="/home/user/Downloads/Atak-00.txt";
+    if (fs_find_node("/home/user/Downloads")<0) fs_create_dir("/home/user/Downloads");
+    for (int i=1;i<100;i++) {
+        path[sizeof(path)-7]='0'+i/10;
+        path[sizeof(path)-6]='0'+i%10;
+        if (fs_find_node(path)>=0) continue;
+        if (!fs_write_file(path,text)) { ui_notify(path); return; }
+        break;
+    }
+    ui_notify("Sayfa kaydedilemedi");
+}
+
+void web_leave(void) {
+    memset(&tabs[TAB_COUNT-1],0,sizeof(browser_t));
+    if (current_tab==TAB_COUNT-1) current_tab=0;
+}
+
 static void navigate(const char* address, int remember) {
     if (browser.loading || !address[0] || strlen(address)>=sizeof(browser.address)) return;
     if (address!=browser.address) strcpy(browser.address,address);
     if (remember) {
+        if (current_tab!=TAB_COUNT-1) update_list(&recent,RECENT,browser.address,0);
+        browser.history_count=browser.position;
         if (browser.history_count==12) {
             for (int i=1;i<12;i++) strcpy(browser.history[i-1],browser.history[i]);
             browser.history_count--;
         }
         strcpy(browser.history[browser.history_count++],browser.address);
+        browser.position=browser.history_count;
     }
     browser.count=browser.offset=browser.selected=0;
     browser.replace=browser.loading=1;
@@ -163,7 +252,7 @@ static void navigate(const char* address, int remember) {
     strcpy(browser.title,"Bağlanıyor...");
     if (!uart_present) { web_error("Atak Search için Atak OS A2.cmd ile başlatın."); return; }
     const char* p=browser.address;
-    for (int c='Q';; c=*p ? *p++ : '\n') {
+    for (int c=current_tab==TAB_COUNT-1?'I':'Q';; c=*p ? *p++ : '\n') {
         int limit=10000;
         while (!(inb(UART+5)&32) && --limit) {}
         if (!limit) { web_error("Bağlantı kurulamadı."); return; }
@@ -181,8 +270,8 @@ static void web_home(void) {
 
 static void web_back(void) {
     if (browser.loading) return;
-    if (browser.history_count) browser.history_count--;
-    if (browser.history_count) navigate(browser.history[browser.history_count-1],0);
+    if (browser.position) browser.position--;
+    if (browser.position) navigate(browser.history[browser.position-1],0);
     else web_home();
 }
 
@@ -224,8 +313,28 @@ static int number(const char* text,int count,int radix) {
     return n;
 }
 
+#include "toolkit.inc"
+
 void desktop_init(void) {
+    tool_init();
+    unsigned char order[DESKTOP_SHORTCUTS];
+    int count=fs_read_file_raw("/system/icons.cfg",order,0,sizeof(order));
+    /* Preserve the relative order of the five original shortcuts. */
+    if (count==DESKTOP_SHORTCUTS-1) {
+        for (int i=0;i<count;i++) order[i]++;
+        order[count++]=0;
+    }
+    if (count==DESKTOP_SHORTCUTS) {
+        unsigned mask=0;
+        for (int i=0;i<DESKTOP_SHORTCUTS;i++)
+            if (order[i]<DESKTOP_SHORTCUTS) mask|=1u<<order[i];
+        if (mask==(1u<<DESKTOP_SHORTCUTS)-1) memcpy(shortcut_slots,order,sizeof(order));
+    }
+    load_list(&favorites,FAVORITES);
+    load_list(&recent,RECENT);
     change_month(0);
+    ui_notify("Atak OS A2 oturumu açıldı");
+    notice_tick=timer_ticks-500;
     uart_present=inb(UART+5)!=255;
     if (!uart_present) return;
     outb(UART+1,0);
@@ -243,6 +352,10 @@ void desktop_poll(void) {
     static char line[448];
     static unsigned used;
     keyboard_poll();
+    if (kit.timer && (int32_t)(timer_ticks-kit.deadline)>=0) {
+        kit.timer=0;
+        ui_notify("Atak Clock   /   Süre doldu");
+    }
     if (file_offset) scroll_files(0);
     if (!uart_present || (editor_running && (editor_input_key || editor_special_key))) return;
     if (browser.loading && timer_ticks-browser.started>2400)
@@ -294,6 +407,16 @@ static void probe(void) {
 
 int desktop_key(int code,int ctrl,char ch,int app) {
     gui_needs_redraw=1;
+    if (ctrl && code==36) {
+        if (ui_menu==MENU_TOOLS) ui_open_menu(0);
+        else tool_open(TOOL_ASSISTANT);
+        return 1;
+    }
+    if (ui_menu==MENU_TOOLS) { tool_key(code,ctrl,ch); return 1; }
+    if (ctrl && (code==75 || code==77)) {
+        switch_space(code==75?-1:1);
+        return 1;
+    }
     if (ctrl && code==57) ui_open_menu(ui_menu==MENU_APPS ? 0 : MENU_APPS);
     else if (ctrl && (code==20 || code==38 || code==49 || code==18)) {
         ui_open_menu(0);
@@ -318,7 +441,11 @@ int desktop_key(int code,int ctrl,char ch,int app) {
         }
     } else if (app==WIN_TYPE_PUSULA) {
         if (browser.loading) return 1;
-        if (code==1) web_back();
+        if (ctrl && code==19) navigate(browser.address,0);
+        else if (ctrl && code==31) save_page();
+        else if (ctrl && code==32 && current_tab!=TAB_COUNT-1) update_list(&favorites,FAVORITES,browser.address,1);
+        else if (ctrl && code==15) current_tab=(current_tab+1)%TAB_COUNT;
+        else if (code==1) web_back();
         else if (code==73 || code==72) scroll_web(code==73 ? -WEB_PAGE : -1);
         else if (code==81 || code==80) scroll_web(code==81 ? WEB_PAGE : 1);
         else if (code==15 && browser.count) {
@@ -366,9 +493,28 @@ void desktop_click(window_t* win,int mx,int my) {
         change_month(x<72 ? -1 : x>w-72 ? 1 : 0);
     } else if (win->type==WIN_TYPE_MONITOR && y>=h-60) probe();
     else if (win->type==WIN_TYPE_PUSULA && !browser.loading) {
+        if (y<42) {
+            int step=(w-152)/TAB_COUNT;
+            if (x<step*TAB_COUNT) current_tab=x/step;
+            else if (x<w-82) save_page();
+            else {
+                memset(&browser,0,sizeof(browser));
+                current_tab=0;
+            }
+            return;
+        }
+        y-=42;
+        h-=42;
         if (y<56) {
-            if (x<68) web_back();
-            else if (x<144) web_home();
+            if (x<40) web_back();
+            else if (x<78) {
+                if (browser.position<browser.history_count) {
+                    browser.position++;
+                    navigate(browser.history[browser.position-1],0);
+                }
+            }
+            else if (x<146) web_home();
+            else if (x>w-148 && x<=w-84) navigate(browser.address,0);
             else if (x>w-84) navigate(browser.address,1);
             else { browser.replace=1; browser.selected=-1; }
         } else if (y>=h-54) {
@@ -379,9 +525,10 @@ void desktop_click(window_t* win,int mx,int my) {
             if (y>=188 && y<242) {
                 const char* quick[]={"https://tr.wikipedia.org/","https://example.com/","https://www.kernel.org/"};
                 navigate(quick[x*3/w],1);
-            } else if (y>=310 && y<310+6*30) {
-                int idx=browser.history_count-1-(y-310)/30;
-                if (idx>=0) navigate(browser.history[idx],1);
+            } else if (current_tab!=TAB_COUNT-1 && y>=310 && y<460) {
+                web_list_t* list=x<w/2?&recent:&favorites;
+                int idx=(y-310)/30;
+                if (idx<list->count) navigate(list->items[idx],1);
             }
         } else if (y>=106 && y<106+WEB_PAGE*26) {
             int idx=browser.offset+(y-106)/26;

@@ -41,9 +41,9 @@ def serve(port, send):
     history = []
     with port.makefile("rb") as stream:
         while request := stream.readline(260):
-            if request.startswith(b"Q") and request.endswith(b"\n"):
+            if request.startswith((b"Q", b"I")) and request.endswith(b"\n"):
                 query = request[1:-1].decode("utf-8", "replace")
-                for line in response(query, history):
+                for line in response(query, [] if request.startswith(b"I") else history):
                     send(line.encode())
 
 
@@ -79,13 +79,13 @@ def main():
     if not image.exists():
         subprocess.run(["make", "-j6", "all-x86_64"], stdout=sys.stderr, check=True)
     # A build replaces the base image. Keep the user's writable disk separate.
-    disk = Path("atak-a2-user.img")
+    disk = Path("atak-a2-release-user.img")
     if not disk.exists():
         with disk.open("xb") as out:
             out.write(image.read_bytes())
     with tempfile.TemporaryDirectory(prefix="atak-") as path:
         args = ["qemu-system-x86_64", "-m", "128M", "-display", "none",
-                "-drive", f"format=raw,file={disk}", "-serial", "file:obj/atak-a2-live.log",
+                "-drive", f"format=raw,file={disk}", "-serial", "file:obj/atak-a2-release-live.log",
                 "-serial", f"unix:{path}/input,server=on,wait=off",
                 "-monitor", f"unix:{path}/monitor,server=on,wait=off",
                 "-netdev", "user,id=n0", "-device", "rtl8139,netdev=n0", "-no-reboot"]

@@ -4,21 +4,34 @@ Atak OS A2 is a hobby operating system for `x86` and `x86_64`.
 Its kernel is Atak. The separate [Atak OS 2](https://github.com/Siyamimertcode/Atak-OS-Linux) uses Linux.
 It boots from BIOS, has its own bootloader, scheduler, filesystem, GUI, and basic network stack.
 
+![Atak OS A2 masaüstü](Atak%20OS%20A2%20Screenshot/01-Masaustu.png)
+
+[Atak OS A2 ekran görüntüleri](Atak%20OS%20A2%20Screenshot/) · [Önceki sürüm](Atak%202.0%20Screenshot/)
+
 ## Windows üzerinde başlatma
 
 [Atak OS A2.cmd](Atak%20OS%20A2.cmd) dosyasını çift tıklayın. Windows tarafında Python 3,
 Tk ve Pillow, WSL tarafında Ubuntu ve aşağıdaki derleme araçları gerekir.
 Başlatıcı x86_64 sistemini QEMU NAT ve RTL8139 ile çalıştırır. Gelen bağlantı
-yönlendirmesi yoktur. Ana pencerenin adı **Atak OS A2 | Atak Search**.
+yönlendirmesi yoktur. Ana pencerenin adı **Atak OS A2 | Masaüstü**.
 
-İlk açılışta derlenmiş imajdan bağımsız bir `atak-a2-user.img` diski oluşturulur.
+Windows masaüstüne Atak logolu bir kısayol eklemek için depoda PowerShell ile
+`./tools/install-shortcut.ps1` çalıştırın. Kısayol bu klasördeki görüntüleyiciyi
+açar. Pencere zaten açıksa aynı oturumu öne getirir.
+
+İlk açılışta derlenmiş imajdan bağımsız bir `atak-a2-release-user.img` diski oluşturulur.
 Sonraki açılışlar aynı diski kullanır. Yeni derleme bu diski güncellemez.
 Yeni sürümü denemek için sanal makineyi kapattıktan sonra kullanıcı diskini
 başka bir adla yedekleyin. Eski dosyalar yeni diske otomatik aktarılmaz.
-Görüntüleyici günlüğü `obj/viewer-a2.log`, çekirdek günlüğü `obj/atak-a2-live.log` içindedir.
+Görüntüleyici günlüğü `obj/viewer-a2.log`, çekirdek günlüğü `obj/atak-a2-release-live.log` içindedir.
 
 | Tuş | İşlev |
 | --- | --- |
+| F9 | Windows görüntüleyicisinde oturumu kilitle. İlk kullanımda geçici PIN veya parola seçilir |
+| F10 | Konuk ekranının sessiz WebP kaydını başlat veya durdur. En fazla 15 saniye |
+| F12 | Kaydın dışında, konuk ekranını özgün çözünürlükte PNG olarak al |
+| Ctrl+J | Yerel Asistan ve araçlar. Tab ile araç değiştir, Esc ile çık |
+| Ctrl+Sol / Sağ | Üç sanal masaüstü arasında geç |
 | F11 | Görüntüleyicide tam ekranı açar veya kapatır |
 | Ctrl+Boşluk | Uygulama arama. Ok tuşları ve Enter ile seçim |
 | Ctrl+L | Atak Search ve adres alanı |
@@ -35,7 +48,22 @@ Enter ile sanal makinenin DNS bağlantısını sınayabilirsiniz. Saat varsayıl
 olarak İstanbul saatini kullanır. Atak Not 1023 bayta kadar metin düzenler.
 Hesap Makinesi tam sayılarla çalışır, % kalan işlemini yapar.
 
+### Masaüstü ve araçlar
+
+Koyu görünüm varsayılandır. Ayarlar'daki Görünüm bölümünden pencere hareketleri ve sağ üstteki Sistem kartı yönetilir. CPU, sanal işlemcinin son 100 zamanlayıcı kesmesinde bekleme dışında geçirdiği örneklerin oranıdır. RAM, çekirdeğin kullandığı sayfa çerçevelerinin oranıdır. Karta tıklamak Sistem İzleyici'yi açar.
+
+Bilgisayarım simgesine çift tıkladığınızda kök dizin, Dosyalar simgesine çift tıkladığınızda masaüstü klasörü açılır. Masaüstündeki altı kısayol birbirinin üzerine sürüklenerek sıralanabilir. Dosyalar, Atak Not ve Atak Search pencerelerinde sağ alt köşeden boyutlandırma, başlık çubuğundan büyütme ve yeterli genişlikte kenara sürükleyerek ekranı bölme desteklenir. Her uygulamanın tek örneği vardır. Başka masaüstünde açıldığında oraya taşınır.
+
+Dosyalar'dan silme öğeyi Çöp Sepeti'ne taşır. Sepetteki öğeyi seçip Geri yükle'yi kullanın. Hedefte aynı isim varsa önce adını değiştirin. Sepet içinden silme kalıcıdır. Terminal silme işlemleri sepeti kullanmaz. Dosya sistemi 64 dizin girdisiyle sınırlıdır. Diskin dizin alanı boşsa ilk açılışta hazırlanır. Geçersiz dizin verilerinde açılış durur.
+
+Ctrl+J ile açılan Asistan önceden tanımlı komutları yerel olarak işler. Örneğin “RAM kullanımı”, “koyu tema” ve “indirilenleri aç”. “ara İstanbul” web araması yapar. Tasks yedi görevi saklar. Clock kronometre ve üç zamanlayıcı sunar. Paint tek bir 150×80 çizimi, Code ise 1200 bayta kadar tek C belgesini düzenler. Ctrl+S ile kaydedin. Code derleme yapmaz.
+
+F9 kilidi yalnızca açık Windows görüntüleyicisini kapsar. Kullanıcı hesabı oluşturmaz, diski şifrelemez ve program kapanınca sıfırlanır. F10 ve F12 dosyaları Windows'ta proje içindeki `Captures` klasörüne kaydedilir. Kayıt en fazla 800×600, saniyede yaklaşık beş karedir.
+
 ### Atak Search
+
+Üç normal sekme ve bir gizli sekme bulunur. Bir istek tamamlandığında Ctrl+Tab ile geçiş yapılabilir. Ctrl+D favoriyi ekler veya kaldırır. Ctrl+R adresi yeniden yükler. Ctrl+S görüntülenen metni /home/user/Downloads içine kaydeder. Son 12 adres ve 12 favori diskte tutulur. Ana sayfada her listenin son beş kaydı gösterilir. Gizli sekme geçmişe yazmaz ve uygulama kapanırken temizlenir. Gizli sekmede kaydedilen dosyalar diskte kalır. Ağ istekleri bağlantı sağlayıcısından gizlenmez.
+
 
 Bir adres veya arama sözcüğü yazıp Enter'a basın. Atak Search yerel dizin
 ve oturum geçmişindeki eşleşmeleri sıralar ve Türkçe Vikipedi'den öneriler
@@ -103,6 +131,8 @@ after building, run the layout tests from the project root.
 gcc -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections $(find kernel -type d | sed 's/^/-I/') tests/desktop_layout.c kernel/apps/desktop.c -o obj/layout-test
 ./obj/layout-test
 PYTHONPATH=tools python3 -m unittest discover -s tests -v
+PYTHONPATH=tools python3 tests/display_qemu.py
+PYTHONPATH=tools python3 tests/desktop_qemu.py
 ```
 
 Launch a virtual machine with one of the following targets.

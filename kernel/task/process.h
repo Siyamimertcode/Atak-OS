@@ -1,5 +1,7 @@
 #ifndef PROCESS_H
 #define PROCESS_H
+void process_wait_interrupt(void);
+int process_busy_percent(void);
 
 #include <stdint.h>
 #include "arch.h"

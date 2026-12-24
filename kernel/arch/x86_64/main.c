@@ -698,7 +698,7 @@ void phase8_x86_64_main(void) {
     if (init_usermode() != 0) phase8_panic("usermode init failed");
     init_keyboard();
     storage_init();
-    init_fs();
+    if (init_fs()!=0) phase8_panic("Filesystem mount failed. Disk left intact.");
     rtc_init_timezone();
     read_rtc();
     process_init();

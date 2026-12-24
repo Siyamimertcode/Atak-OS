@@ -5,11 +5,11 @@
 enum {
     BAR_HEIGHT = 60, DOCK_HEIGHT = 98, STATUS_HEIGHT = 40,
     APP_COUNT = WIN_TYPE_MONITOR + 1,
-    DESKTOP_SHORTCUTS = 4, DESKTOP_CELL_W = 128, DESKTOP_CELL_H = 100,
+    DESKTOP_SHORTCUTS = 6, DESKTOP_CELL_W = 128, DESKTOP_CELL_H = 100,
     UI_NONE = -1, UI_START = APP_COUNT, UI_CLOCK, UI_NETWORK, UI_MENU_PANEL,
-    UI_SEARCH, UI_CLASSIC, UI_GLASS, UI_STATUS
+    UI_SEARCH, UI_TOOLS, UI_CLASSIC, UI_GLASS, UI_STATUS
 };
-enum { MENU_CLOSED, MENU_APPS, MENU_CONTROL };
+enum { MENU_CLOSED, MENU_APPS, MENU_CONTROL, MENU_TOOLS };
 typedef struct { int x, y, w, h; } ui_rect_t;
 extern int ui_classic, ui_opaque, ui_menu, ui_matches[APP_COUNT], ui_match_count, ui_choice;
 extern char ui_filter[48];
@@ -19,10 +19,14 @@ static inline int ui_contains(ui_rect_t r, int x, int y) {
     return x >= r.x && y >= r.y && x < r.x+r.w && y < r.y+r.h;
 }
 
+static inline int ui_resizable(int app) {
+    return app==WIN_TYPE_ATAKPAD || app==WIN_TYPE_EXPLORER || app==WIN_TYPE_PUSULA;
+}
+
 static inline int ui_bottom(void) { return ui_classic ? BAR_HEIGHT : DOCK_HEIGHT; }
 
 static inline ui_rect_t ui_dock(int w, int h) {
-    int width = (w >= 740 ? 68 : 56) * (APP_COUNT+1) + 22;
+    int width = (w >= 740 ? 68 : 56) * (APP_COUNT+1) + 34;
     return (ui_rect_t){(w-width)/2,h-94,width,78};
 }
 
@@ -41,8 +45,8 @@ static inline ui_rect_t ui_bar_item(int w, int h, int item) {
     if (item == UI_STATUS) return (ui_rect_t){12,3,112,34};
     static const int order[] = {4,1,3,8,9,2,5,6,7,0};
     ui_rect_t dock = ui_dock(w,h);
-    int step = (dock.w-22)/(APP_COUNT+1);
-    return (ui_rect_t){dock.x+12+order[item]*step,dock.y+5,step-2,66};
+    int step = (dock.w-34)/(APP_COUNT+1);
+    return (ui_rect_t){dock.x+12+order[item]*step+(item==UI_START?0:12),dock.y+5,step-2,66};
 }
 
 static inline ui_rect_t ui_menu_bounds(int w, int h) {
@@ -55,6 +59,10 @@ static inline ui_rect_t ui_menu_item(int w, int h, int i) {
     ui_rect_t p = ui_menu_bounds(w,h);
     int step = (p.h-64)/APP_COUNT;
     return (ui_rect_t){p.x+12,p.y+56+i*step,p.w-24,step-2};
+}
+
+static inline ui_rect_t ui_tools_bounds(int w,int h) {
+    return (ui_rect_t){(w-658)/2,(h-518)/2-15,658,518};
 }
 
 static inline ui_rect_t ui_control_bounds(int w, int h) {
@@ -93,15 +101,27 @@ static inline int ui_hit_test(int w, int h, int menu, int x, int y) {
             if (ui_contains(ui_menu_item(w,h,i),x,y)) return ui_matches[i];
         return UI_MENU_PANEL;
     } else if (menu==MENU_CONTROL && ui_contains(ui_control_bounds(w,h),x,y)) {
-        const int actions[] = {WIN_TYPE_MONITOR, UI_CLASSIC, UI_GLASS, WIN_TYPE_SETTINGS};
-        for (int i=0;i<4;i++)
+        const int actions[] = {WIN_TYPE_MONITOR, UI_CLASSIC, UI_GLASS, WIN_TYPE_SETTINGS,UI_TOOLS};
+        for (int i=0;i<5;i++)
             if (ui_contains(ui_control_item(w,h,i),x,y)) return actions[i];
         return UI_MENU_PANEL;
     }
     return UI_NONE;
 }
 
+extern int ui_widget, ui_motion, ui_light;
+extern int workspace, app_space[APP_COUNT];
+void switch_space(int delta);
+extern unsigned char shortcut_slots[DESKTOP_SHORTCUTS];
+static inline int ui_here(const window_t* win) {
+    return app_space[win->type]==workspace;
+}
+static inline ui_rect_t ui_widget_bounds(int width) {
+    return (ui_rect_t){width-282,ui_classic?24:64,258,148};
+}
+
 static inline ui_rect_t ui_desktop_cell(int height, int index) {
+    if (index>=0 && index<DESKTOP_SHORTCUTS) index=shortcut_slots[index];
     int start = ui_classic ? 16 : 62;
     int rows = (height-ui_bottom()-start)/DESKTOP_CELL_H;
     if (rows < 1) rows = 1;

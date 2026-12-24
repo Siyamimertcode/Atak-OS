@@ -140,6 +140,7 @@ void nwm_init_windows() {
 
 void nwm_bring_to_front(int idx) {
     if (idx < 0 || idx >= window_count) return;
+    app_space[windows[idx].type]=workspace;
     window_t tmp = windows[idx];
     for (int i = idx; i < window_count - 1; i++) {
         windows[i] = windows[i+1];
@@ -158,7 +159,7 @@ int nwm_get_idx_by_type(window_type_t type) {
 
 int nwm_find_window_at(int mx, int my) {
     for (int i = window_count - 1; i >= 0; i--) {
-        if (!windows[i].visible || windows[i].minimized) continue;
+        if (!ui_here(&windows[i]) || !windows[i].visible || windows[i].minimized) continue;
         if (mx >= windows[i].x && mx <= windows[i].x + windows[i].w &&
             my >= windows[i].y && my <= windows[i].y + windows[i].h) {
             return i;
@@ -172,6 +173,8 @@ int nwm_find_window_at(int mx, int my) {
 #define DESKTOP_CLICK_TARGET_SNAKE_ICON     2
 #define DESKTOP_CLICK_TARGET_TERMINAL       3
 #define DESKTOP_CLICK_TARGET_SEARCH         4
+#define DESKTOP_CLICK_TARGET_TRASH          5
+#define DESKTOP_CLICK_TARGET_COMPUTER       6
 #define DESKTOP_CLICK_TARGET_FILE_BASE      100
 #define DESKTOP_CLICK_TARGET_EXPLORER_BASE  1000
 #define DESKTOP_DOUBLE_CLICK_TICKS          70U
@@ -185,6 +188,8 @@ static int get_desktop_click_target(int mx, int my) {
         if (i == 1) return DESKTOP_CLICK_TARGET_SNAKE_ICON;
         if (i == 2) return DESKTOP_CLICK_TARGET_TERMINAL;
         if (i == 3) return DESKTOP_CLICK_TARGET_SEARCH;
+        if (i == 4) return DESKTOP_CLICK_TARGET_TRASH;
+        if (i == 5) return DESKTOP_CLICK_TARGET_COMPUTER;
         return DESKTOP_CLICK_TARGET_FILE_BASE + i - DESKTOP_SHORTCUTS;
     }
     return DESKTOP_CLICK_TARGET_NONE;
@@ -272,12 +277,20 @@ static void open_settings_window() {
 static void focus_top_window(void) {
     active_window_idx = -1;
     for (int i = window_count - 1; i >= 0; --i) {
-        if (windows[i].visible && !windows[i].minimized) {
+        if (ui_here(&windows[i]) && windows[i].visible && !windows[i].minimized) {
             active_window_idx = i;
             break;
         }
     }
     gui_needs_redraw = 1;
+}
+
+void switch_space(int delta) {
+    workspace=(workspace+delta+3)%3;
+    ui_open_menu(0);
+    focus_top_window();
+    const char* labels[]={"Masaüstü 1","Masaüstü 2","Masaüstü 3"};
+    ui_notify(labels[workspace]);
 }
 
 static void select_app(int item, int desktop, int toggle) {
@@ -343,6 +356,32 @@ static int settings_handle_click(window_t* win, int mx, int my) {
     if (local_x < 0 || local_y < 0 || local_x >= cw || local_y >= ch) return 0;
     if (!user_settings_running()) launch_user_settings();
 
+    if (local_y>=16 && local_y<52 && local_x>=20 && local_x<564 && !display_preview) {
+        settings_page=(local_x-20)/136;
+        gui_needs_redraw=1;
+        return 1;
+    }
+    if (settings_page==2) {
+        if (local_y>=74 && local_y<114 && local_x>=24 && local_x<cw-24) {
+            ui_quiet=!ui_quiet;
+            display_save();
+        }
+        return 1;
+    }
+    if (settings_page==3) {
+        if (local_y>=366 && local_y<406) tool_open(TOOL_ASSISTANT);
+        if (local_x>=40 && local_x<cw-40 && local_y>=306 && local_y<346) desktop_select(WIN_TYPE_MONITOR);
+        return 1;
+    }
+    if (!settings_page && local_y>=74 && local_y<260 && local_x>=16 && local_x<cw-16 && (local_y-74)%62<56) {
+        int row=(local_y-74)/62;
+        if (!row) ui_light=!ui_light;
+        if (row==1) ui_widget=!ui_widget;
+        if (row==2) ui_motion=!ui_motion;
+        display_save();
+        return 1;
+    }
+    if (!settings_page) {
     if (local_y>=322 && local_y<358 && local_x>=28 && local_x<556 && (local_x-28)%132<126) {
         display_choose((local_x-28)/132);
         return 1;
@@ -359,6 +398,9 @@ static int settings_handle_click(window_t* win, int mx, int my) {
         }
         return 1;
     }
+    return 0;
+    }
+    local_y-=60;
     if (local_y >= 130 && local_y <= 152) {
         if (local_x >= 216 && local_x <= 278) {
             queue_user_settings_event(USER_SETTINGS_EVT_ADJUST_OFFSET, -30);
@@ -542,7 +584,7 @@ static void panic_log_current_process() {
 static void panic_halt() {
     for (;;) {
         asm volatile("cli");
-        asm volatile("hlt");
+        process_wait_interrupt();
     }
 }
 
@@ -1452,8 +1494,14 @@ static int smoke_expect_repeated_contains(const char* command, const char* needl
 }
 
 static int smoke_test_invalid_exec_rejected(void) {
-    static const char* argv[] = { "/home/user/Desktop/readme.txt", 0 };
-    int pid = process_create_user("/home/user/Desktop/readme.txt", argv, 1, 0U);
+    static const char* argv[] = { "/system/invalid-test.txt", 0 };
+    if (fs_create_file(argv[0])<0) return -1;
+    if (fs_write_file(argv[0],"Not an executable")<0) {
+        fs_delete_file(argv[0]);
+        return -1;
+    }
+    int pid = process_create_user(argv[0], argv, 1, 0U);
+    fs_delete_file(argv[0]);
 
     if (pid >= 0) {
         int status = 0;
@@ -1591,9 +1639,7 @@ static void smoke_process_main(void* arg) {
         smoke_log_result("echo", 0);
     } else smoke_log_result("echo", 1);
 
-    if (smoke_expect_output_contains("/bin/cat /home/user/Desktop/readme.txt",
-                                     "Atak OS A2 masaüstüne hoş geldiniz!",
-                                     "Bu klasördeki dosyalar masaüstünde görünür.") != 0) {
+    if (smoke_expect_exact_output("/bin/echo test | /bin/cat","test\n") != 0) {
         failed = 1;
         smoke_log_result("cat", 0);
     } else smoke_log_result("cat", 1);
@@ -1785,7 +1831,7 @@ static void console_process_main(void) {
             print_prompt();
         }
         process_poll();
-        asm volatile("hlt");
+        process_wait_interrupt();
         process_poll();
     }
 }
@@ -1795,12 +1841,42 @@ static void console_process_entry(void* arg) {
     console_process_main();
 }
 
+static ui_rect_t restored[MAX_WINDOWS];
+static int min_width(int type) {
+    return type==WIN_TYPE_EXPLORER?710:type==WIN_TYPE_PUSULA?590:408;
+}
+
+static int min_height(int type) {
+    return type==WIN_TYPE_EXPLORER?430:type==WIN_TYPE_PUSULA?622:320;
+}
+
+static void fit_window(window_t* win,int side) {
+    int w=vbe_get_width(),h=vbe_get_height()-STATUS_HEIGHT-ui_bottom();
+    ui_rect_t* old=&restored[win->type];
+    if (!side && old->w) {
+        win->w=old->w>w?w:old->w;
+        win->h=old->h>h?h:old->h;
+        win->x=old->x+win->w>w?w-win->w:old->x;
+        win->y=old->y+win->h>h+STATUS_HEIGHT?h+STATUS_HEIGHT-win->h:old->y;
+        old->w=0;
+    } else {
+        if (side && w/2<min_width(win->type)) { ui_notify("Bölmek için ekranı genişletin"); return; }
+        if (!old->w) *old=(ui_rect_t){win->x,win->y,win->w,win->h};
+        win->w=side?w/2:w;
+        win->h=h;
+        win->x=side>0?w-win->w:0;
+        win->y=STATUS_HEIGHT;
+    }
+    gui_needs_redraw=1;
+}
+
 static void desktop_process_main(void) {
+    if (fs_find_node(FS_TRASH)<0) fs_create_dir(FS_TRASH);
     desktop_init();
     display_preferences_init();
     int desk_dir_idx = fs_find_node("/home/user/Desktop");
     int ctx_visible = 0, ctx_x = 0, ctx_y = 0;
-    const char* ctx_items_desk[] = {"Yeni dosya", "Yeni klasör", "Yenile"};
+    const char* ctx_items_desk[] = {"Yeni dosya", "Yeni klasör", "Görünüm", "Sistem widget", "Bildirimler", "Yenile"};
     const char* ctx_items_exp[]  = {"Aç", "Birlikte aç", "Yeniden adlandır", "Sil", "Yeni dosya", "Yeni klasör", "Yenile"};
     const char* ctx_items_pad[]  = {"Kaydet", "Kapat"};
     const char** ctx_items = ctx_items_desk;
@@ -1814,7 +1890,7 @@ static void desktop_process_main(void) {
     int my = get_mouse_y();
     int lp = mouse_left_pressed();
     
-    int dragging_idx = -1;
+    int dragging_idx = -1, resizing = -1, shortcut=-1;
     int drag_off_x = 0, drag_off_y = 0;
     int drag_file_idx = -1;
     uint32_t last_snk_tick = 0;
@@ -1888,6 +1964,16 @@ static void desktop_process_main(void) {
             exp_drag_armed = 0;
             gui_needs_redraw = 1;
         }
+        if (ui_menu==MENU_TOOLS) {
+            ctx_visible=0;
+            if (lp && (!last_lp || mouse_moved)) {
+                ui_rect_t p=ui_tools_bounds(width,height);
+                tool_click(mx-p.x,my-p.y,!last_lp);
+                gui_needs_redraw=1;
+            }
+            if (rp && !last_rp) ui_open_menu(0);
+            goto process_done;
+        }
         if (rp != last_rp && rp) {
             if (explorer_modal_active()) {
                 explorer_cancel_modal();
@@ -1905,7 +1991,7 @@ static void desktop_process_main(void) {
                 ctx_items = ctx_items_exp; ctx_count = 7;
             } else {
                 if (hit>=0) { ctx_visible=0; goto process_done; }
-                ctx_items = ctx_items_desk; ctx_count = 3;
+                ctx_items = ctx_items_desk; ctx_count = 6;
             }
             if (ctx_x + 154 > width) ctx_x = width - 154;
             int max_y = height - ui_bottom() - ctx_count*22 - 8;
@@ -1925,7 +2011,13 @@ static void desktop_process_main(void) {
             if (ctx_visible) {
                  if (ctx_selected != -1) {
                      const char* cmd = ctx_items[ctx_selected];
-                     if (strcmp(cmd, "Kaydet") == 0) {
+                     if (!strcmp(cmd,"Görünüm") || !strcmp(cmd,"Bildirimler")) {
+                         settings_page=!display_preview && !strcmp(cmd,"Bildirimler")?2:0;
+                         desktop_select(WIN_TYPE_SETTINGS);
+                     } else if (!strcmp(cmd,"Sistem widget")) {
+                         ui_widget=!ui_widget;
+                         display_save();
+                     } else if (strcmp(cmd, "Kaydet") == 0) {
                          queue_user_atakpad_event(USER_ATAKPAD_EVT_SAVE, 0);
                      } else if (strcmp(cmd, "Aç") == 0) {
                          explorer_open_selected();
@@ -1955,6 +2047,7 @@ static void desktop_process_main(void) {
                     ui_open_menu(ui_menu==MENU_APPS ? 0 : MENU_APPS);
                 else if (item==UI_NETWORK)
                     ui_open_menu(ui_menu==MENU_CONTROL ? 0 : MENU_CONTROL);
+                else if (item==UI_TOOLS) tool_open(TOOL_ASSISTANT);
                 else if (item==UI_CLASSIC) { ui_classic=!ui_classic; display_save(); ui_open_menu(0); }
                 else if (item==UI_GLASS) { ui_opaque=!ui_opaque; display_save(); }
                 else if (item!=UI_MENU_PANEL) {
@@ -1964,6 +2057,10 @@ static void desktop_process_main(void) {
                 }
                 gui_needs_redraw = 1;
                 last_click_target = DESKTOP_CLICK_TARGET_NONE;
+                goto process_done;
+            }
+            if (ui_widget && ui_contains(ui_widget_bounds(width),mx,my) && nwm_find_window_at(mx,my)<0) {
+                desktop_select(WIN_TYPE_MONITOR);
                 goto process_done;
             }
             int click_target = DESKTOP_CLICK_TARGET_NONE;
@@ -1976,6 +2073,7 @@ static void desktop_process_main(void) {
                     click_target = get_desktop_click_target(mx, my);
                 }
             }
+            if (preview_hit_win<0 && click_target>=1 && click_target<=DESKTOP_SHORTCUTS) shortcut=click_target-1;
             int double_click = (click_target != DESKTOP_CLICK_TARGET_NONE &&
                                 click_target == last_click_target &&
                                 timer_ticks - last_click_tick < DESKTOP_DOUBLE_CLICK_TICKS);
@@ -1987,14 +2085,23 @@ static void desktop_process_main(void) {
                     nwm_bring_to_front(hit_win);
                     hit_win = active_window_idx;
                     
-                    if (my < windows[hit_win].y + 40) {
+                    window_t* hit=&windows[hit_win];
+                    if (ui_resizable(hit->type) && mx>=hit->x+hit->w-20 && my>=hit->y+hit->h-20) {
+                        resizing=hit->type;
+                        restored[resizing].w=0;
+                    } else if (my < windows[hit_win].y + 40) {
                         if (mx >= windows[hit_win].x + windows[hit_win].w - 34) {
                             if (windows[hit_win].type == WIN_TYPE_SNAKE) stop_user_snake();
+                            if (windows[hit_win].type == WIN_TYPE_PUSULA) web_leave();
                             windows[hit_win].visible = 0; focus_top_window();
                         } else if (mx >= windows[hit_win].x + windows[hit_win].w - 66) {
                             windows[hit_win].minimized = 1; focus_top_window();
                         } else {
-                            dragging_idx = hit_win;
+                            if (ui_resizable(hit->type) && mx>=hit->x+hit->w-96) {
+                                fit_window(hit,0);
+                                goto process_done;
+                            }
+                            dragging_idx = hit->type;
                             drag_off_x = mx - windows[hit_win].x;
                             drag_off_y = my - windows[hit_win].y;
                         }
@@ -2026,6 +2133,11 @@ static void desktop_process_main(void) {
                                 if (user_explorer_state.prev_dir != -1) explorer_open_dir(user_explorer_state.prev_dir);
                             } else if (mx >= content_x + 66 && mx <= content_x + 104) {
                                 if (user_explorer_state.current_dir != -1) explorer_open_dir(dir_cache[user_explorer_state.current_dir].parent_index);
+                            } else if (mx>=content_x+112 && mx<content_x+274 && user_explorer_state.current_dir==fs_find_node(FS_TRASH)) {
+                                if (fs_restore(user_explorer_state.selected_idx)==0) {
+                                    queue_user_explorer_event(USER_EXPLORER_EVT_REFRESH,0);
+                                    ui_notify("Öğe geri yüklendi");
+                                } else ui_notify("Öğe seçin veya ad çakışmasını giderin");
                             } else if (mx >= content_x + 112 && mx <= content_x + 182) {
                                 if (explorer_create_in_dir(user_explorer_state.current_dir, 0) == 0) gui_needs_redraw = 1;
                             } else if (mx >= content_x + 190 && mx <= content_x + 274) {
@@ -2040,7 +2152,10 @@ static void desktop_process_main(void) {
                             }
                         }
                         else if (mx >= client_x + 12 && mx <= client_x + 122) {
-                            if (my>=panel_y+178 && my<panel_y+212) {
+                            if (my>=panel_y+222 && my<panel_y+254) {
+                                int trash=fs_find_node(FS_TRASH);
+                                if (trash>=0) explorer_open_dir(trash);
+                            } else if (my>=panel_y+178 && my<panel_y+212) {
                                 desktop_key(mx<client_x+68?73:81,0,0,WIN_TYPE_EXPLORER);
                             } else if (my >= client_y + 70 && my <= client_y + 92) {
                                 explorer_open_dir(-1);
@@ -2103,8 +2218,13 @@ static void desktop_process_main(void) {
                     }
                 } else {
                     if (double_click) {
-                        if (click_target == DESKTOP_CLICK_TARGET_EXPLORER_ICON) {
+                        if (click_target == DESKTOP_CLICK_TARGET_COMPUTER) {
+                            open_explorer_window(-1);
+                        } else if (click_target == DESKTOP_CLICK_TARGET_EXPLORER_ICON) {
                             open_explorer_window(desk_dir_idx);
+                        } else if (click_target == DESKTOP_CLICK_TARGET_TRASH) {
+                            int trash=fs_find_node(FS_TRASH);
+                            if (trash>=0) open_explorer_window(trash);
                         } else if (click_target == DESKTOP_CLICK_TARGET_SNAKE_ICON) {
                             open_snake_window();
                         } else if (click_target == DESKTOP_CLICK_TARGET_TERMINAL) {
@@ -2134,25 +2254,50 @@ static void desktop_process_main(void) {
                 }
             }
         } else if (!lp) {
-            dragging_idx = -1;
+            if (shortcut>=0) {
+                int dest=get_desktop_click_target(mx,my)-1;
+                if (dest>=0 && dest<DESKTOP_SHORTCUTS && dest!=shortcut && nwm_find_window_at(mx,my)<0) {
+                    unsigned char temp=shortcut_slots[shortcut];
+                    shortcut_slots[shortcut]=shortcut_slots[dest];
+                    shortcut_slots[dest]=temp;
+                    if (fs_write_file_raw("/system/icons.cfg",shortcut_slots,sizeof(shortcut_slots)))
+                        ui_notify("Simge sırası kaydedilemedi");
+                    last_click_target=DESKTOP_CLICK_TARGET_NONE;
+                    gui_needs_redraw=1;
+                }
+                shortcut=-1;
+            }
+            if (dragging_idx>=0 && ui_resizable(dragging_idx) && (mx<=2 || mx>=width-3))
+                fit_window(&windows[nwm_get_idx_by_type(dragging_idx)],mx<=2?-1:1);
+            dragging_idx = resizing = -1;
+        }
+        if (resizing>=0 && mouse_moved && app_space[resizing]==workspace) {
+            window_t* win=&windows[nwm_get_idx_by_type(resizing)];
+            int w=mx-win->x+8,h=my-win->y+8;
+            if (w<min_width(resizing)) w=min_width(resizing);
+            if (h<min_height(resizing)) h=min_height(resizing);
+            win->w=w>width-win->x?width-win->x:w;
+            win->h=h>height-ui_bottom()-win->y?height-ui_bottom()-win->y:h;
+            gui_needs_redraw=1;
         }
 
-        if (dragging_idx != -1) {
+        if (dragging_idx != -1 && app_space[dragging_idx]==workspace) {
+            int drag_slot=nwm_get_idx_by_type(dragging_idx);
             uint32_t sw = vbe_get_width();
             uint32_t sh = vbe_get_height();
-            int win_w = windows[dragging_idx].w;
+            int win_w = windows[drag_slot].w;
             int new_x = mx - drag_off_x;
             int new_y = my - drag_off_y;
 
-            int max_y = (int)sh - ui_bottom() - windows[dragging_idx].h;
+            int max_y = (int)sh - ui_bottom() - windows[drag_slot].h;
             if (new_y > max_y) new_y = max_y;
             if (new_y < STATUS_HEIGHT) new_y = STATUS_HEIGHT;
-            if (new_x < -(win_w - 40)) new_x = -(win_w - 40);
-            if (new_x > (int)sw - 40) new_x = (int)sw - 40;
+            if (new_x<0) new_x=0;
+            if (new_x > (int)sw-win_w) new_x=(int)sw-win_w;
 
-            if (windows[dragging_idx].x != new_x || windows[dragging_idx].y != new_y) {
-                windows[dragging_idx].x = new_x;
-                windows[dragging_idx].y = new_y;
+            if (windows[drag_slot].x != new_x || windows[drag_slot].y != new_y) {
+                windows[drag_slot].x = new_x;
+                windows[drag_slot].y = new_y;
                 gui_needs_redraw = 1;
             }
         }
@@ -2200,7 +2345,7 @@ static void desktop_process_main(void) {
             read_rtc(); last_clock_tick = timer_ticks; gui_needs_redraw = 1;
         }
         run_user_tasks();
-        if (gui_needs_redraw || lp != last_lp || rp != last_rp || cmd_ready) {
+        if (ui_animating() || gui_needs_redraw || lp != last_lp || rp != last_rp || cmd_ready) {
             vbe_compose_scene(windows, window_count, active_window_idx, ui_menu, desk_dir_idx, drag_file_idx, mx, my, ctx_visible, ctx_x, ctx_y, ctx_items, ctx_count, ctx_selected);
             vbe_prepare_frame_from_composition();
             vbe_render_mouse(mx, my);
@@ -2229,7 +2374,7 @@ static void desktop_process_main(void) {
             execute_command(cmd_to_execute); cmd_ready = 0; print_prompt();
         }
         process_poll();
-        asm volatile("hlt");
+        process_wait_interrupt();
         process_poll();
     }
 }
@@ -2244,7 +2389,7 @@ static void service_process_main(void* arg) {
     for (;;) {
         net_poll();
         process_poll();
-        asm volatile("hlt");
+        process_wait_interrupt();
         process_poll();
     }
 }
@@ -2291,7 +2436,7 @@ void kmain() {
     usermode_debug_dump("post-kbd");
     storage_init();
     usermode_debug_dump("post-storage");
-    init_fs();
+    if (init_fs()!=0) boot_fatal("Filesystem mount failed.", "Disk left intact. Check the directory and storage device.");
     usermode_debug_dump("post-fs");
     rtc_init_timezone();
     read_rtc();

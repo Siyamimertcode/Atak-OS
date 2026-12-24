@@ -7,6 +7,7 @@
 #include "fs.h"
 #include "rtc.h"
 #include "usermode.h"
+#define ATAK_SHELL
 #include "ui_theme.h"
 #include "desktop.h"
 #include "process.h"
@@ -460,16 +461,22 @@ static int set_mode(int index) {
 }
 
 void display_save(void) {
-    char data[]={'A','2','0'+(display_preview?previous_mode:display_choice),'0'+ui_classic,'0'+ui_opaque,0};
+    char data[]={'A','2','0'+(display_preview?previous_mode:display_choice),'0'+ui_classic,'0'+ui_opaque,'0'+ui_widget,'0'+ui_motion,'0'+ui_light,'0'+ui_quiet,0};
     display_error=fs_write_file("/system/display.cfg",data)!=0 ? 2 : 0;
 }
 
 void display_preferences_init(void) {
     char data[12]={0};
-    if (fs_read_file("/system/display.cfg",data,sizeof(data)) || strlen(data)!=5 ||
+    if (fs_read_file("/system/display.cfg",data,sizeof(data)) || (strlen(data)!=5 && strlen(data)!=9) ||
         data[0]!='A' || data[1]!='2') return;
     ui_classic=data[3]=='1';
     ui_opaque=data[4]=='1';
+    if (strlen(data)==9) {
+        ui_widget=data[5]=='1';
+        ui_motion=data[6]=='1';
+        ui_light=data[7]=='1';
+        ui_quiet=data[8]=='1';
+    }
     if (set_mode(data[2]-'0')) display_choice=data[2]-'0';
 }
 
@@ -486,7 +493,7 @@ void display_choose(int index) {
 void display_confirm(int keep) {
     if (!display_preview) return;
     display_preview=0;
-    if (keep) display_save();
+    if (keep) { display_save(); ui_notify(display_error?"Kaydedilemedi":"Ekran ayarı kaydedildi"); }
     else if (set_mode(previous_mode)) display_choice=previous_mode;
     else display_error=1;
     gui_needs_redraw=1;
@@ -736,10 +743,12 @@ void vbe_draw_string(int x, int y, const char* s, uint32_t color) {
 }
 
 static void draw_logo(int x, int y, int size) {
-    const uint8_t* p = size == 96 ? ui_logo_96 : size == 52 ? ui_logo_52 : ui_logo_32;
-    for (int j = 0; j < size; j++)
-        for (int i = 0; i < size; i++, p += 4)
-            if (p[3]) vbe_put_pixel_alpha(x+i, y+j, (p[0]<<16) | (p[1]<<8) | p[2], p[3]);
+    int width=size>52?96:size==52?52:32;
+    const uint8_t* data=width==96?ui_logo_96:width==52?ui_logo_52:ui_logo_32;
+    for (int j=0;j<size;j++) for (int i=0;i<size;i++) {
+        const uint8_t* p=data+4*((j*width/size)*width+i*width/size);
+        if (p[3]) vbe_put_pixel_alpha(x+i,y+j,(p[0]<<16)|(p[1]<<8)|p[2],p[3]);
+    }
 }
 
 static int contour_height(const uint16_t* points, int x, int width) {
@@ -749,7 +758,7 @@ static int contour_height(const uint16_t* points, int x, int width) {
 }
 
 /* Read into the unused composition surface at boot, then interpolate once. */
-static uint8_t tiles[143*512];
+static uint8_t tiles[320*512];
 #ifdef ATAK_CUSTOM_WALLPAPER
 static int load_wallpaper(int w, int h) {
     uint8_t* pixels = composition_buffer;
@@ -779,7 +788,7 @@ static int load_wallpaper(int w, int h) {
 static void draw_desktop_background(void) {
     int w = mode_info->width, h = mode_info->height;
     /* The original contour artwork is the default for 2.0. */
-    for (int i=0;i<143;i++)
+    for (int i=0;i<320;i++)
         if (storage_read_sector(1200+i,tiles+i*512)!=0) break;
 #ifdef ATAK_CUSTOM_WALLPAPER
     if (load_wallpaper(w,h)) return;
@@ -812,7 +821,7 @@ static void draw_desktop_background(void) {
     }
     int center = (h - BAR_HEIGHT)*39/100;
     draw_logo(w/2 - 48, center - 74, 96);
-    draw_mask(w/2 - 90, center + 22, ui_wordmark, 180, 52, UI_TEXT);
+    draw_mask(w/2 - 90, center + 22, ui_wordmark, 180, 52, 0xf1f7ff);
 }
 
 void vbe_render_mouse(int x, int y) { vbe_draw_cursor(x, y); }
@@ -889,13 +898,16 @@ static void ui_draw_modal(void) {
         ui_draw_chip(x + w - 136, y + h - 32, 50, 18, UI_SURFACE_2, UI_TEXT_MUTED, "Esc");
         ui_draw_chip(x + w - 78, y + h - 32, 54, 18, UI_ACCENT_DEEP, UI_TEXT, "Enter");
     } else if (user_explorer_state.modal_mode == USER_EXPLORER_MODAL_DELETE) {
-        vbe_draw_string(x + 20, y + 20, "Öğeyi sil", UI_DANGER);
-        vbe_draw_string(x + 20, y + 42, "Seçili öğe silinsin mi?", UI_TEXT);
+        int permanent=user_explorer_state.current_dir==fs_find_node(FS_TRASH);
+        vbe_draw_string(x + 20, y + 20, permanent?"Kalıcı olarak sil":"Çöp Sepeti", UI_DANGER);
+        vbe_draw_string(x + 20, y + 42, permanent?"Bu işlem geri alınamaz.":"Öğe sepete taşınsın mı?", UI_TEXT);
         if (user_explorer_state.selected_idx >= 0 && dir_cache[user_explorer_state.selected_idx].flags != 0) {
             draw_label(x+20, y+60, dir_cache[user_explorer_state.selected_idx].name, UI_TEXT_MUTED, w-40);
         }
         ui_draw_chip(x + w - 136, y + h - 32, 50, 18, UI_SURFACE_2, UI_TEXT_MUTED, "Esc");
-        ui_draw_chip(x + w - 78, y + h - 32, 54, 18, UI_DANGER, UI_TEXT, "Sil");
+        if (user_explorer_state.modal_input_len<0)
+            draw_label(x+20,y+82,"Ad çakışması veya korumalı öğe",UI_WARNING,w-40);
+        ui_draw_chip(x + w - 78, y + h - 32, 54, 18, UI_DANGER, UI_TEXT, permanent?"Sil":"Taşı");
     }
 }
 
@@ -909,7 +921,7 @@ void vbe_get_window_client_rect(window_t* win, int* out_x, int* out_y, int* out_
 
 
 void vbe_blit_window(window_t* win, uint8_t* win_buf, int is_focused) {
-    if (!win->visible || win->minimized) return;
+    if (!win) return;
     
     int x = win->x;
     int y = win->y;
@@ -924,6 +936,7 @@ void vbe_blit_window(window_t* win, uint8_t* win_buf, int is_focused) {
     vbe_fill_rect(x, y+18, w, 22, title);
     vbe_fill_rect(x, y+38, w, 1, is_focused ? UI_BORDER_STRONG : UI_BORDER_SOFT);
     draw_label(x+16, y+15, win->title, UI_TEXT, w-96);
+    if (ui_resizable(win->type)) vbe_draw_rect(x+w-86,y+14,12,12,UI_TEXT_MUTED);
     vbe_fill_rect(x+w-55, y+20, 12, 2, UI_TEXT_MUTED);
     for (int i = 0; i < 11; ++i) {
         vbe_fill_rect(x+w-25+i,y+14+i,2,2,UI_TEXT);
@@ -1048,20 +1061,21 @@ void vbe_draw_shadow(int x, int y, int w, int h, int r) {
 }
 
 static void draw_tile(int app,int x,int y,int size) {
-    int radius=size*28/100;
+    int radius=(app==WIN_TYPE_PUSULA || app==APP_COUNT)?0:size*28/100;
     for (int j=0;j<size;j++) for (int i=0;i<size;i++) {
         int dx=i<radius ? radius-i : i>=size-radius ? i-size+radius+1 : 0;
         int dy=j<radius ? radius-j : j>=size-radius ? j-size+radius+1 : 0;
         int d=dx*dx+dy*dy-radius*radius;
-        if (d>=radius*2) continue;
-        const uint8_t* p=tiles+((app*52+j*52/size)*52+i*52/size)*3;
-        vbe_put_pixel_alpha(x+i,y+j,(p[0]<<16)|(p[1]<<8)|p[2],d<=0?255:255-d*127/radius);
+        if (radius && d>=radius*2) continue;
+        const uint8_t* p=tiles+((app*64+((2*j+1)*32)/size)*64+((2*i+1)*32)/size)*4;
+        vbe_put_pixel_alpha(x+i,y+j,(p[0]<<16)|(p[1]<<8)|p[2],d<=0?p[3]:255-d*127/radius);
     }
     if (app==WIN_TYPE_CALENDAR && size>=30)
         vbe_draw_int(x+size/2-(get_day()<10?4:9),y+size*3/5-4,get_day(),UI_TEXT_DARK);
 }
 
 #include "shell.inc"
+#include "tools.inc"
 
 static void draw_tray(int hover) {
     int w = mode_info->width, h = mode_info->height;
@@ -1112,7 +1126,7 @@ static void draw_taskbar(window_t* list, int count, int active, int menu, int ho
         ui_rect_t r = ui_bar_item(w, h, i);
         int running = 0, focused = 0;
         for (int j = 0; j < count; j++) {
-            if ((int)list[j].type == i && list[j].visible) {
+            if (ui_here(&list[j]) && (int)list[j].type == i && list[j].visible) {
                 running = 1;
                 focused = j == active && !list[j].minimized;
             }
@@ -1209,14 +1223,16 @@ void vbe_draw_icon(int x, int y, int type, const char* label, int selected) {
     
     if (type == 0) vbe_draw_vector_folder(x, y, selected);
     else if (type == 2) vbe_draw_vector_pc(x, y);
-    else if (type == 3) draw_tile(WIN_TYPE_SNAKE,x,y,36);
-    else if (type == 4 || type == 5) draw_tile(type==4 ? WIN_TYPE_TERMINAL : WIN_TYPE_PUSULA,x,y,36);
+    else if (type == 3) draw_tile(WIN_TYPE_SNAKE,x-4,y-6,44);
+    else if (type == 6) draw_tile(WIN_TYPE_EXPLORER,x-4,y-6,44);
+    else if (type == 7) draw_tile(APP_COUNT,x-5,y-7,46);
+    else if (type == 4 || type == 5) draw_tile(type==4 ? WIN_TYPE_TERMINAL : WIN_TYPE_PUSULA,x-4,y-6,44);
     else vbe_draw_vector_file(x, y, selected);
 
     int width = text_width(label);
     if (width > 116) width = 116;
     vbe_draw_rounded_rect(x+10-width/2,y+42,width+16,25,12,0x08162c,160);
-    draw_label(x+18-width/2, y+49, label, UI_TEXT, width);
+    draw_label(x+18-width/2, y+49, label, 0xf1f7ff, width);
 }
 #include "fs.h"
 extern disk_fs_node_t dir_cache[MAX_FILES];
@@ -1301,8 +1317,13 @@ void vbe_draw_explorer_content(int x, int y, int w, int h, int current_dir) {
     ui_draw_panel_flat(content_x, panel_y, content_w, panel_h, UI_RADIUS_MD, UI_SURFACE_1, 235, UI_BORDER_SOFT, 255);
     ui_draw_chip(content_x + 12, toolbar_y, 46, 20, UI_SURFACE_2, UI_TEXT, "Geri");
     ui_draw_chip(content_x + 66, toolbar_y, 38, 20, UI_SURFACE_2, UI_TEXT, "Üst");
+    int trash=current_dir>=0 && current_dir==fs_find_node(FS_TRASH);
+    ui_draw_chip(x+12,panel_y+222,110,32,trash?UI_ACCENT_DEEP:UI_SURFACE_2,UI_TEXT,"Çöp Sepeti");
+    if (trash) ui_draw_chip(content_x+112,toolbar_y,162,20,UI_ACCENT_DEEP,UI_TEXT,"Geri yükle");
+    else {
     ui_draw_chip(content_x + 112, toolbar_y, 70, 20, UI_SURFACE_2, UI_TEXT_MUTED, "Dosya +");
     ui_draw_chip(content_x + 190, toolbar_y, 84, 20, UI_SURFACE_2, UI_TEXT_MUTED, "Klasör +");
+    }
     ui_draw_chip(content_x + 282, toolbar_y, 60, 20, UI_SURFACE_2, UI_TEXT_MUTED, "Ad ver");
     ui_draw_chip(content_x + 350, toolbar_y, 54, 20, UI_SURFACE_2, UI_DANGER, "Sil");
     ui_draw_chip(content_x + content_w - 76, toolbar_y, 60, 20, UI_SURFACE_2, UI_TEXT_MUTED, "Yenile");
@@ -1310,8 +1331,8 @@ void vbe_draw_explorer_content(int x, int y, int w, int h, int current_dir) {
     if (item_count == 0) {
         ui_draw_panel_flat(content_x + 18, list_y + 8, content_w - 36, 108, UI_RADIUS_MD, UI_SURFACE_0, 255, UI_BORDER_SOFT, 255);
         vbe_draw_vector_folder(content_x + 36, list_y + 32, 0);
-        vbe_draw_string(content_x + 86, list_y + 42, "Bu klasör boş.", UI_TEXT);
-        vbe_draw_string(content_x + 86, list_y + 60, "Yeni bir dosya veya klasör oluşturun.", UI_TEXT_MUTED);
+        vbe_draw_string(content_x + 86, list_y + 42, trash?"Çöp Sepeti boş.":"Bu klasör boş.", UI_TEXT);
+        vbe_draw_string(content_x + 86, list_y + 60, trash?"Silinen öğeler burada görünür.":"Yeni bir dosya veya klasör oluşturun.", UI_TEXT_MUTED);
         vbe_draw_string(content_x + 86, list_y + 78, "İşlemler için sağ tıklayın.", UI_ACCENT_ALT);
         vbe_fill_rect_alpha(content_x + 12, panel_y + panel_h - 26, content_w - 24, 14, UI_SURFACE_0, 255);
         vbe_draw_string(content_x + 18, panel_y + panel_h - 22, "0 öğe", UI_TEXT_MUTED);
@@ -1341,13 +1362,17 @@ void vbe_draw_explorer_content(int x, int y, int w, int h, int current_dir) {
 }
 void vbe_draw_desktop_icons(int desktop_dir) {
     ui_rect_t cell = ui_desktop_cell(mode_info->height, 0);
-    vbe_draw_icon(cell.x+46, cell.y+14, 2, "Bu Bilgisayar", 0);
+    vbe_draw_icon(cell.x+46, cell.y+14, 6, "Dosyalar", 0);
     cell = ui_desktop_cell(mode_info->height, 1);
     vbe_draw_icon(cell.x+46, cell.y+14, 3, "Yılan", 0);
     cell = ui_desktop_cell(mode_info->height, 2);
     vbe_draw_icon(cell.x+46,cell.y+14,4,app_names[WIN_TYPE_TERMINAL],0);
     cell = ui_desktop_cell(mode_info->height, 3);
     vbe_draw_icon(cell.x+46,cell.y+14,5,app_names[WIN_TYPE_PUSULA],0);
+    cell = ui_desktop_cell(mode_info->height, 4);
+    vbe_draw_icon(cell.x+46,cell.y+14,7,"Çöp Sepeti",0);
+    cell = ui_desktop_cell(mode_info->height, 5);
+    vbe_draw_icon(cell.x+46,cell.y+14,2,"Bilgisayarım",0);
     int index = DESKTOP_SHORTCUTS;
     for (int i = 0; i < MAX_FILES; i++) {
         if (!dir_cache[i].flags || dir_cache[i].parent_index != desktop_dir) continue;
@@ -1378,7 +1403,7 @@ void vbe_draw_breadcrumb(int x, int y, int w, int current_dir) {
     ui_build_path_for_dir(current_dir, path_buf, sizeof(path_buf));
     ui_draw_panel_flat(x, y, w, 28, UI_RADIUS_SM, UI_SURFACE_0, 235, UI_BORDER_SOFT, 255);
     ui_draw_chip(x + 8, y + 4, 44, 20, UI_SURFACE_2, UI_TEXT_MUTED, "Yol");
-    draw_label(x + 60, y + 9, path_buf, UI_TEXT, w - 70);
+    draw_label(x + 60, y + 9, current_dir == -1 ? "Bilgisayarım   /" : path_buf, UI_TEXT, w - 70);
 }
 void vbe_draw_atakpad(int x, int y, int w, int h, const char* title, const char* content) {
     (void)title;
@@ -1446,6 +1471,51 @@ void vbe_draw_snake_game(int x, int y, int w, int h, int* px, int* py, int len, 
         }
     }
 }
+/* Animate a live window on the scratch surface. Keep input and tasks running. */
+static struct { int shown, running; uint32_t start; } transitions[MAX_WINDOWS];
+
+int ui_animating(void) {
+    for (int i=0;i<MAX_WINDOWS;i++) if (transitions[i].running) return 1;
+    return 0;
+}
+
+static int transition_step(window_t* win) {
+    int id=win->type,shown=win->visible && !win->minimized;
+    if (!ui_here(win)) {
+        transitions[id].shown=transitions[id].running=0;
+        return 0;
+    }
+    if (transitions[id].shown!=shown) {
+        transitions[id].shown=shown;
+        transitions[id].running=ui_motion;
+        transitions[id].start=timer_ticks;
+    }
+    uint32_t t=timer_ticks-transitions[id].start;
+    if (!ui_motion || t>=22) transitions[id].running=0;
+    if (!transitions[id].running) return shown?100:0;
+    int progress=95-(21-t)*(21-t)*85/441;
+    return shown?progress:100-progress;
+}
+
+static void scale_window(window_t* win,int phase,uint8_t* src) {
+    int stride=mode_info->width, bpp=mode_info->bpp/8;
+    ui_rect_t target=ui_bar_item(stride,mode_info->height,win->type);
+    int w=target.w+(win->w-target.w)*phase/100;
+    int h=target.h+(win->h-target.h)*phase/100;
+    int x=target.x+(win->x-target.x)*phase/100;
+    int y=target.y+(win->y-target.y)*phase/100;
+    for (int j=0;j<h;j++) {
+        int sy=win->y+j*win->h/h;
+        if (sy<0 || sy>=mode_info->height) continue;
+        for (int i=0;i<w;i++) {
+            int sx=win->x+i*win->w/w;
+            if (sx<0 || sx>=stride) continue;
+            uint8_t* p=src+(sy*stride+sx)*bpp;
+            vbe_put_pixel(x+i,y+j,(p[2]<<16)|(p[1]<<8)|p[0]);
+        }
+    }
+}
+
 void vbe_compose_scene(window_t* windows, int win_count, int active_win_idx, int start_vis, int desktop_dir, int drag_file_idx, int mx, int my, int ctx_vis, int ctx_x, int ctx_y, const char** ctx_items, int ctx_count, int ctx_sel) {
     uint32_t bpp_bytes = mode_info->bpp / 8;
     uint32_t size = mode_info->width * mode_info->height * bpp_bytes;
@@ -1455,13 +1525,19 @@ void vbe_compose_scene(window_t* windows, int win_count, int active_win_idx, int
     uint32_t old_width = current_target_width;
     vbe_set_target(composition_buffer, mode_info->width);
     vbe_draw_desktop_icons(desktop_dir);
+    if (ui_widget) draw_system_widget();
 
     uint8_t* old_back = backbuffer;
     backbuffer = composition_buffer;
 
     for (int i = 0; i < win_count; i++) {
-        if (!windows[i].visible || windows[i].minimized) continue;
-        
+        int phase=transition_step(&windows[i]);
+        if (!phase) continue;
+        if (phase<100) {
+            vbe_memcpy_fast(old_back,composition_buffer,size);
+            vbe_set_target(old_back,mode_info->width);
+            backbuffer=old_back;
+        }
         int is_focused = (i == active_win_idx);
         
         switch(windows[i].type) {
@@ -1543,34 +1619,62 @@ void vbe_compose_scene(window_t* windows, int win_count, int active_win_idx, int
                     date_str[10] = '\0';
 
                     ui_draw_panel_flat(cx, cy, cw, ch, UI_RADIUS_MD, UI_SURFACE_1, 235, UI_BORDER_SOFT, 255);
-                    ui_draw_app_toolbar(cx, cy, cw, 0, 0);
+                    const char* sections[]={"Görünüm","Saat","Bildirimler","Sistem"};
+                    for (int t=0;t<4;t++)
+                        ui_draw_chip(cx+20+136*t,cy+16,132,36,t==settings_page?UI_ACCENT_DEEP:UI_SURFACE_0,UI_TEXT,sections[t]);
+                    if (settings_page==1) {
+                    ui_draw_panel_flat(cx + 16, cy + 60 + 12, cw - 32, 80, UI_RADIUS_MD, UI_SURFACE_0, 255, UI_BORDER_SOFT, 255);
+                    vbe_draw_string(cx + 28, cy + 60 + 24, "Yerel saat", UI_TEXT_SUBTLE);
+                    vbe_draw_string(cx + 28, cy + 60 + 52, time_str, UI_ACCENT_ALT);
+                    vbe_draw_string(cx + cw - 164, cy + 60 + 24, "Tarih", UI_TEXT_SUBTLE);
+                    vbe_draw_string(cx + cw - 164, cy + 60 + 44, date_str, UI_ACCENT_ALT);
+                    ui_draw_chip(cx + cw - 164, cy + 60 + 62, 112, 20, UI_SURFACE_2, UI_TEXT, tz_str);
 
-                    ui_draw_panel_flat(cx + 16, cy + 12, cw - 32, 80, UI_RADIUS_MD, UI_SURFACE_0, 255, UI_BORDER_SOFT, 255);
-                    vbe_draw_string(cx + 28, cy + 24, "Yerel saat", UI_TEXT_SUBTLE);
-                    vbe_draw_string(cx + 28, cy + 52, time_str, UI_ACCENT_ALT);
-                    vbe_draw_string(cx + cw - 164, cy + 24, "Tarih", UI_TEXT_SUBTLE);
-                    vbe_draw_string(cx + cw - 164, cy + 44, date_str, UI_ACCENT_ALT);
-                    ui_draw_chip(cx + cw - 164, cy + 62, 112, 20, UI_SURFACE_2, UI_TEXT, tz_str);
+                    ui_draw_panel_flat(cx + 16, cy + 60 + 104, cw - 32, 162, UI_RADIUS_MD, UI_SURFACE_0, 255, UI_BORDER_SOFT, 255);
+                    vbe_draw_string(cx + 28, cy + 60 + 118, "Saat dilimi", UI_TEXT);
+                    vbe_draw_string(cx + 28, cy + 60 + 136, "Geçerli", UI_TEXT_SUBTLE);
+                    ui_draw_chip(cx + 92, cy + 60 + 130, 112, 22, UI_ACCENT_DEEP, UI_TEXT, tz_str);
+                    ui_draw_chip(cx + 216, cy + 60 + 130, 62, 22, UI_SURFACE_2, UI_TEXT, "-30m");
+                    ui_draw_chip(cx + 286, cy + 60 + 130, 62, 22, UI_SURFACE_2, UI_TEXT, "+30m");
+                    ui_draw_chip(cx + 360, cy + 60 + 130, 126, 22, UI_SURFACE_2, UI_TEXT_MUTED, "Düzenle");
 
-                    ui_draw_panel_flat(cx + 16, cy + 104, cw - 32, 162, UI_RADIUS_MD, UI_SURFACE_0, 255, UI_BORDER_SOFT, 255);
-                    vbe_draw_string(cx + 28, cy + 118, "Saat dilimi", UI_TEXT);
-                    vbe_draw_string(cx + 28, cy + 136, "Geçerli", UI_TEXT_SUBTLE);
-                    ui_draw_chip(cx + 92, cy + 130, 112, 22, UI_ACCENT_DEEP, UI_TEXT, tz_str);
-                    ui_draw_chip(cx + 216, cy + 130, 62, 22, UI_SURFACE_2, UI_TEXT, "-30m");
-                    ui_draw_chip(cx + 286, cy + 130, 62, 22, UI_SURFACE_2, UI_TEXT, "+30m");
-                    ui_draw_chip(cx + 360, cy + 130, 126, 22, UI_SURFACE_2, UI_TEXT_MUTED, "Düzenle");
+                    vbe_draw_string(cx + 28, cy + 60 + 166, "Hazır dilimler", UI_TEXT_SUBTLE);
+                    ui_draw_chip(cx + 24, cy + 60 + 180, 68, 22, offset == -300 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC-5");
+                    ui_draw_chip(cx + 102, cy + 60 + 180, 48, 22, offset == 0 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC");
+                    ui_draw_chip(cx + 160, cy + 60 + 180, 68, 22, offset == 180 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC+3");
+                    ui_draw_chip(cx + 238, cy + 60 + 180, 96, 22, offset == 330 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC+5:30");
+                    ui_draw_chip(cx + 344, cy + 60 + 180, 68, 22, offset == 540 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC+9");
 
-                    vbe_draw_string(cx + 28, cy + 166, "Hazır dilimler", UI_TEXT_SUBTLE);
-                    ui_draw_chip(cx + 24, cy + 180, 68, 22, offset == -300 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC-5");
-                    ui_draw_chip(cx + 102, cy + 180, 48, 22, offset == 0 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC");
-                    ui_draw_chip(cx + 160, cy + 180, 68, 22, offset == 180 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC+3");
-                    ui_draw_chip(cx + 238, cy + 180, 96, 22, offset == 330 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC+5:30");
-                    ui_draw_chip(cx + 344, cy + 180, 68, 22, offset == 540 ? UI_ACCENT_DEEP : UI_SURFACE_2, UI_TEXT, "UTC+9");
-
-                    vbe_draw_string(cx + 28, cy + 220, "Fark", UI_TEXT_SUBTLE);
-                    vbe_draw_int(cx + 84, cy + 220, offset, UI_ACCENT_ALT);
-                    vbe_draw_string(cx + 124, cy + 220, "dk", UI_TEXT_MUTED);
-                    vbe_draw_string(cx + 28, cy + 238, "/system/timezone.cfg", UI_TEXT_MUTED);
+                    vbe_draw_string(cx + 28, cy + 60 + 220, "Fark", UI_TEXT_SUBTLE);
+                    vbe_draw_int(cx + 84, cy + 60 + 220, offset, UI_ACCENT_ALT);
+                    vbe_draw_string(cx + 124, cy + 60 + 220, "dk", UI_TEXT_MUTED);
+                    vbe_draw_string(cx + 28, cy + 60 + 238, "/system/timezone.cfg", UI_TEXT_MUTED);
+                        break;
+                    }
+                    if (settings_page==2) {
+                        ui_draw_chip(cx+24,cy+74,cw-48,40,UI_SURFACE_2,UI_TEXT,ui_quiet?"Rahatsız etme açık":"Rahatsız etme kapalı");
+                        for (int n=0;n<6 && notifications[n][0];n++) {
+                            ui_draw_panel_flat(cx+24,cy+134+n*50,cw-48,44,12,UI_SURFACE_0,255,UI_BORDER_SOFT,255);
+                            draw_label(cx+40,cy+150+n*50,notifications[n],UI_TEXT,cw-84);
+                        }
+                        break;
+                    }
+                    if (settings_page==3) {
+                        draw_logo(cx+cw/2-48,cy+80,96);
+                        draw_mask(cx+cw/2-55,cy+190,ui_brand,204,32,UI_TEXT);
+                        ui_draw_chip(cx+40,cy+246,cw-80,40,UI_SURFACE_0,UI_TEXT,"Atak çekirdeği   /   BIOS   /   QEMU");
+                        ui_draw_chip(cx+40,cy+306,cw-80,40,UI_ACCENT_DEEP,UI_TEXT,"Sistem İzleyici'yi aç");
+                        ui_draw_chip(cx+40,cy+366,cw-80,40,UI_SURFACE_2,UI_TEXT,"Ctrl+J   /   Atak Asistan");
+                        break;
+                    }
+                    const char* keys[]={"Renk teması","Sistem widget'ı","Pencere hareketleri"};
+                    const char* values[]={ui_light?"Açık":"Koyu",ui_widget?"Açık":"Kapalı",ui_motion?"Açık":"Kapalı"};
+                    for (int n=0;n<3;n++) {
+                        int row=cy+74+n*62;
+                        ui_draw_panel_flat(cx+16,row,cw-32,56,14,UI_SURFACE_0,255,UI_BORDER_SOFT,255);
+                        vbe_draw_string(cx+32,row+22,keys[n],UI_TEXT);
+                        ui_draw_chip(cx+cw-160,row+10,128,36,UI_SURFACE_2,UI_ACCENT_ALT,values[n]);
+                    }
                     ui_draw_panel_flat(cx+16,cy+276,cw-32,174,14,UI_SURFACE_0,255,UI_BORDER_SOFT,255);
                     vbe_draw_string(cx+30,cy+296,"Ekran ve görünüm",UI_TEXT);
                     vbe_draw_string(cx+cw-160,cy+296,"F11   Tam ekran",UI_ACCENT_ALT);
@@ -1591,8 +1695,18 @@ void vbe_compose_scene(window_t* windows, int win_count, int active_win_idx, int
                 }
                 break;
         }
+        window_t* frame=&windows[i];
+        if (ui_resizable(frame->type)) {
+            for (int j=0;j<3;j++)
+                vbe_fill_rect(frame->x+frame->w-15+3*j,frame->y+frame->h-7-3*j,3,3,UI_TEXT_MUTED);
+        }
+        if (phase<100) {
+            backbuffer=composition_buffer;
+            vbe_set_target(composition_buffer,mode_info->width);
+            scale_window(frame,phase,old_back);
+        }
     }
-    
+
     if (drag_file_idx != -1) {
         vbe_draw_icon(mx - 16, my - 16, 1, "Taşınıyor", 1);
     }
@@ -1603,7 +1717,12 @@ void vbe_compose_scene(window_t* windows, int win_count, int active_win_idx, int
     else draw_dock(windows,win_count,active_win_idx,over_bar?hover:UI_NONE);
     if (start_vis==MENU_APPS) draw_launcher(over_bar?UI_NONE:hover);
     if (start_vis==MENU_CONTROL) draw_controls(over_bar?UI_NONE:hover);
+    if (start_vis==MENU_TOOLS) draw_tools();
     if (ctx_vis) vbe_draw_context_menu(ctx_x, ctx_y, ctx_items, ctx_count, ctx_sel);
+    if (!ui_quiet && (!start_vis || start_vis==MENU_TOOLS) && timer_ticks-notice_tick<250 && notifications[0][0]) {
+        int x=mode_info->width-368,y=mode_info->height-ui_bottom()-56;
+        ui_draw_chip(x,y,348,44,UI_SURFACE_1,UI_TEXT,notifications[0]);
+    }
     ui_draw_modal();
 
     

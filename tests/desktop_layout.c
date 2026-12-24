@@ -26,6 +26,14 @@ static void test_layout(int w, int h) {
     }
     ui_rect_t control=ui_control_item(w,h,1);
     assert(ui_hit_test(w,h,MENU_CONTROL,control.x,control.y)==UI_CLASSIC);
+    ui_rect_t tools=ui_control_item(w,h,4);
+    assert(ui_hit_test(w,h,MENU_CONTROL,tools.x,tools.y)==UI_TOOLS);
+    if (w>=1024) {
+        ui_rect_t panel=ui_tools_bounds(w,h);
+        assert(panel.x>=0 && panel.y>=STATUS_HEIGHT && panel.y+panel.h<=h-ui_bottom());
+        ui_rect_t widget=ui_widget_bounds(w);
+        assert(widget.x>=128 && widget.x+widget.w<w);
+    }
     for (int i=0; i<64; i++) {
         ui_rect_t cell=ui_desktop_cell(h,i);
         assert(cell.y+cell.h<=h-ui_bottom());
@@ -49,6 +57,14 @@ int main(void) {
         test_layout(800,600);
         test_layout(1024,768);
         test_layout(1280,1024);
+        test_layout(1600,900);
+        test_layout(1920,1080);
+        assert(ui_desktop_cell(1024,5).y < ui_desktop_cell(1024,0).y);
+        shortcut_slots[0]=0;
+        shortcut_slots[5]=1;
+        test_layout(1024,768);
+        shortcut_slots[0]=1;
+        shortcut_slots[5]=0;
     }
     assert(calendar_days(2000,2)==29 && calendar_days(2100,2)==28);
     assert(calendar_first(2026,12)==1 && calendar_first(2024,1)==0);

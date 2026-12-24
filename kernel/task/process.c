@@ -408,12 +408,12 @@ void scheduler_start() {
     int next_idx = next_runnable_from(0);
     if (next_idx == -1) {
         for (;;) {
-            asm volatile("hlt");
+            process_wait_interrupt();
         }
     }
     context_switch_to(next_idx);
     for (;;) {
-        asm volatile("hlt");
+        process_wait_interrupt();
     }
 }
 
@@ -438,7 +438,7 @@ void process_exit_current(int exit_code) {
     process_t* parent;
 
     if (!current) {
-        for (;;) asm volatile("hlt");
+        for (;;) process_wait_interrupt();
     }
     if (current->kind == PROCESS_KIND_USER) {
         current->flags &= ~PROCESS_FLAG_USER_EXIT_PENDING;
@@ -454,10 +454,27 @@ void process_exit_current(int exit_code) {
         if (current->waitable) parent->zombie_children++;
     }
     process_yield();
-    for (;;) asm volatile("hlt");
+    for (;;) process_wait_interrupt();
 }
 
+/* Single CPU: sample whether each timer interrupt woke a halted core. */
+static volatile int waiting, busy_percent;
+static unsigned samples, busy_samples;
+
+void process_wait_interrupt(void) {
+    waiting=1;
+    asm volatile("hlt" ::: "memory");
+    waiting=0;
+}
+
+int process_busy_percent(void) { return busy_percent; }
+
 void process_on_timer_tick() {
+    if (!waiting) busy_samples++;
+    if (++samples==100) {
+        busy_percent=busy_samples;
+        samples=busy_samples=0;
+    }
     process_t* current = process_current();
     if (!current) return;
     current->ticks++;
@@ -607,7 +624,7 @@ static void user_process_entry(void* arg) {
 static void idle_process(void* arg) {
     (void)arg;
     for (;;) {
-        asm volatile("hlt");
+        process_wait_interrupt();
         process_poll();
     }
 }
