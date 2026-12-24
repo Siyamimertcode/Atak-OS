@@ -161,7 +161,7 @@ static void navigate(const char* address, int remember) {
     browser.replace=browser.loading=1;
     browser.started=timer_ticks;
     strcpy(browser.title,"Bağlanıyor...");
-    if (!uart_present) { web_error("Atak Search için Atak OS 2.0.cmd ile başlatın."); return; }
+    if (!uart_present) { web_error("Atak Search için Atak OS A2.cmd ile başlatın."); return; }
     const char* p=browser.address;
     for (int c='Q';; c=*p ? *p++ : '\n') {
         int limit=10000;
@@ -246,7 +246,7 @@ void desktop_poll(void) {
     if (file_offset) scroll_files(0);
     if (!uart_present || (editor_running && (editor_input_key || editor_special_key))) return;
     if (browser.loading && timer_ticks-browser.started>2400)
-        web_error("Zaman aşımı. Atak OS 2.0.cmd bağlantısını kontrol edin.");
+        web_error("Zaman aşımı. Atak OS A2.cmd bağlantısını kontrol edin.");
     /* Let QEMU refill the small UART FIFO without sleeping for a timer tick
        between bursts. Limit work per frame and preserve individual key events. */
     unsigned idle=0, keys=0;

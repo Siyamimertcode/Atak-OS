@@ -14,6 +14,8 @@ extern volatile uint32_t timer_ticks;
 #include "ui_assets.h"
 #include "net.h"
 #include "storage.h"
+#include "io.h"
+#include "mouse.h"
 extern disk_fs_node_t dir_cache[MAX_FILES];
 typedef struct {
     uint16_t attributes;
@@ -387,6 +389,9 @@ void init_vbe() {
     serial_write_char('\n');
     if (mode_info->framebuffer && mode_info->width != 0 && mode_info->height != 0 && mode_info->pitch != 0) {
         framebuffer_size = (size_t)mode_info->pitch * (size_t)mode_info->height;
+#ifdef __x86_64__
+        if (framebuffer_size < 8U*1024*1024) framebuffer_size = 8U*1024*1024;
+#endif
         framebuffer = (uint8_t*)paging_map_physical((uintptr_t)mode_info->framebuffer, framebuffer_size,
                                                     PAGING_FLAG_WRITE | PAGING_FLAG_CACHE_DISABLE);
     }
@@ -394,6 +399,104 @@ void init_vbe() {
     current_target_width = mode_info->width;
     vbe_draw_wallpaper();
     vbe_update();
+}
+
+/* QEMU standard VGA exposes the Bochs DISPI register pair. */
+static uint16_t dispi_read(uint16_t reg) {
+    outw(0x1ce,reg);
+    return inw(0x1cf);
+}
+
+static void dispi_write(uint16_t reg,uint16_t value) {
+    outw(0x1ce,reg);
+    outw(0x1cf,value);
+}
+
+const char* const mode_names[DISPLAY_MODES]={"1024 x 768","1280 x 1024","1600 x 900","1920 x 1080"};
+static const int widths[DISPLAY_MODES]={1024,1280,1600,1920};
+static const int heights[DISPLAY_MODES]={768,1024,900,1080};
+int display_choice=1,display_preview,display_error;
+static int previous_mode=1;
+static uint32_t preview_start;
+extern window_t windows[MAX_WINDOWS];
+extern int window_count;
+
+static void program_mode(int w,int h) {
+    dispi_write(4,0);
+    dispi_write(1,w);
+    dispi_write(2,h);
+    dispi_write(3,mode_info->bpp);
+    dispi_write(4,0x41);
+}
+
+static int set_mode(int index) {
+    if (index<0 || index>=DISPLAY_MODES) return 0;
+    int w=widths[index],h=heights[index];
+    if (w==mode_info->width && h==mode_info->height) return 1;
+    if ((dispi_read(0)&0xfff0)!=0xb0c0 || (mode_info->bpp!=24 && mode_info->bpp!=32)) return 0;
+    program_mode(w,h);
+    if (dispi_read(1)!=w || dispi_read(2)!=h || dispi_read(3)!=mode_info->bpp) {
+        program_mode(mode_info->width,mode_info->height);
+        return 0;
+    }
+    mode_info->width=w;
+    mode_info->height=h;
+    mode_info->pitch=w*(mode_info->bpp/8);
+    current_target_width=w;
+    wallpaper_init=0;
+    vbe_draw_wallpaper();
+    for (int i=0;i<window_count;i++) {
+        window_t* win=&windows[i];
+        if (win->w>w) win->w=w;
+        if (win->h>h-ui_bottom()-STATUS_HEIGHT) win->h=h-ui_bottom()-STATUS_HEIGHT;
+        if (win->x+win->w>w) win->x=w-win->w;
+        if (win->y+win->h>h-ui_bottom()) win->y=h-ui_bottom()-win->h;
+        if (win->x<0) win->x=0;
+        if (win->y<STATUS_HEIGHT) win->y=STATUS_HEIGHT;
+    }
+    if (get_mouse_x()>=w || get_mouse_y()>=h) mouse_absolute(w/2,h/2,0);
+    gui_needs_redraw=1;
+    return 1;
+}
+
+void display_save(void) {
+    char data[]={'A','2','0'+(display_preview?previous_mode:display_choice),'0'+ui_classic,'0'+ui_opaque,0};
+    display_error=fs_write_file("/system/display.cfg",data)!=0 ? 2 : 0;
+}
+
+void display_preferences_init(void) {
+    char data[12]={0};
+    if (fs_read_file("/system/display.cfg",data,sizeof(data)) || strlen(data)!=5 ||
+        data[0]!='A' || data[1]!='2') return;
+    ui_classic=data[3]=='1';
+    ui_opaque=data[4]=='1';
+    if (set_mode(data[2]-'0')) display_choice=data[2]-'0';
+}
+
+void display_choose(int index) {
+    if (display_preview || index==display_choice) return;
+    display_error=0;
+    if (!set_mode(index)) { display_error=1; return; }
+    previous_mode=display_choice;
+    display_choice=index;
+    preview_start=timer_ticks;
+    display_preview=15;
+}
+
+void display_confirm(int keep) {
+    if (!display_preview) return;
+    display_preview=0;
+    if (keep) display_save();
+    else if (set_mode(previous_mode)) display_choice=previous_mode;
+    else display_error=1;
+    gui_needs_redraw=1;
+}
+
+void display_preferences_tick(void) {
+    if (!display_preview) return;
+    unsigned elapsed=(timer_ticks-preview_start)/100;
+    if (elapsed>=15) display_confirm(0);
+    else display_preview=15-elapsed;
 }
 
 void vbe_set_target(uint8_t* buffer, uint32_t width) {
@@ -1001,7 +1104,7 @@ static void draw_taskbar(window_t* list, int count, int active, int menu, int ho
     vbe_draw_rounded_rect(start.x, start.y, start.w, start.h, 10,
                           menu ? UI_ACCENT_DEEP : hover == UI_START ? UI_SURFACE_3 : UI_SURFACE_2, 255);
     draw_logo(start.x+9, start.y+6, 32);
-    vbe_draw_string(start.x+42, start.y+17, "Atak OS 2.0", UI_TEXT);
+    vbe_draw_string(start.x+42, start.y+17, "Atak OS A2", UI_TEXT);
     for (int i = 0; i < 4; i++)
         vbe_fill_rect(start.x+130+i, start.y+(menu ? 23-i : 20+i), 8-2*i, 1, UI_ACCENT_ALT);
     vbe_fill_rect(163, y+16, 1, 28, UI_BORDER_STRONG);
@@ -1449,7 +1552,7 @@ void vbe_compose_scene(window_t* windows, int win_count, int active_win_idx, int
                     vbe_draw_string(cx + cw - 164, cy + 44, date_str, UI_ACCENT_ALT);
                     ui_draw_chip(cx + cw - 164, cy + 62, 112, 20, UI_SURFACE_2, UI_TEXT, tz_str);
 
-                    ui_draw_panel_flat(cx + 16, cy + 104, cw - 32, ch - 120, UI_RADIUS_MD, UI_SURFACE_0, 255, UI_BORDER_SOFT, 255);
+                    ui_draw_panel_flat(cx + 16, cy + 104, cw - 32, 162, UI_RADIUS_MD, UI_SURFACE_0, 255, UI_BORDER_SOFT, 255);
                     vbe_draw_string(cx + 28, cy + 118, "Saat dilimi", UI_TEXT);
                     vbe_draw_string(cx + 28, cy + 136, "Geçerli", UI_TEXT_SUBTLE);
                     ui_draw_chip(cx + 92, cy + 130, 112, 22, UI_ACCENT_DEEP, UI_TEXT, tz_str);
@@ -1468,6 +1571,23 @@ void vbe_compose_scene(window_t* windows, int win_count, int active_win_idx, int
                     vbe_draw_int(cx + 84, cy + 220, offset, UI_ACCENT_ALT);
                     vbe_draw_string(cx + 124, cy + 220, "dk", UI_TEXT_MUTED);
                     vbe_draw_string(cx + 28, cy + 238, "/system/timezone.cfg", UI_TEXT_MUTED);
+                    ui_draw_panel_flat(cx+16,cy+276,cw-32,174,14,UI_SURFACE_0,255,UI_BORDER_SOFT,255);
+                    vbe_draw_string(cx+30,cy+296,"Ekran ve görünüm",UI_TEXT);
+                    vbe_draw_string(cx+cw-160,cy+296,"F11   Tam ekran",UI_ACCENT_ALT);
+                    for (int m=0;m<DISPLAY_MODES;m++)
+                        ui_draw_chip(cx+28+132*m,cy+322,126,36,m==display_choice?UI_ACCENT_DEEP:UI_SURFACE_2,
+                                     m==display_choice?UI_ACCENT_ALT:UI_TEXT,mode_names[m]);
+                    if (display_preview) {
+                        vbe_draw_string(cx+30,cy+382,"Geri dönüş (sn)",UI_TEXT_MUTED);
+                        vbe_draw_int(cx+172,cy+382,display_preview,UI_WARNING);
+                        ui_draw_chip(cx+238,cy+370,132,36,UI_SURFACE_2,UI_TEXT,"Geri al");
+                        ui_draw_chip(cx+380,cy+370,166,36,UI_ACCENT_DEEP,UI_TEXT,"Değişikliği koru");
+                    } else {
+                        ui_draw_chip(cx+28,cy+370,258,36,UI_SURFACE_2,UI_TEXT,ui_classic?"Klasik çubuk":"Yüzen Dock");
+                        ui_draw_chip(cx+292,cy+370,258,36,UI_SURFACE_2,UI_TEXT,ui_opaque?"Saydamlık kapalı":"Saydamlık açık");
+                    }
+                    vbe_draw_string(cx+30,cy+424,display_error==1?"Bu görüntü modu desteklenmiyor.":
+                        display_error==2?"Tercihler kaydedilemedi.":"Atak OS A2     /     Atak çekirdeği",display_error?UI_WARNING:UI_TEXT_MUTED);
                 }
                 break;
         }

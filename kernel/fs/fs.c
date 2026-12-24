@@ -217,7 +217,7 @@ static void fs_format() {
     fs_create_dir("/home/user");
     fs_create_dir("/home/user/Desktop");
     fs_write_file("/home/user/Desktop/readme.txt",
-                  "Atak OS 2.0 masaüstüne hoş geldiniz!\n"
+                  "Atak OS A2 masaüstüne hoş geldiniz!\n"
                   "Bu klasördeki dosyalar masaüstünde görünür.\n");
     current_dir_index = FS_ROOT_INDEX;
     fs_sync();

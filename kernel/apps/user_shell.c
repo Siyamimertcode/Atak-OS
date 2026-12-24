@@ -27,7 +27,7 @@
 #define SHELL_PROCESS_SNAPSHOT_MAX 16
 
 static const char shell_help_lines[][72] USER_RODATA = {
-    "Atak OS 2.0 Terminali",
+    "Atak OS A2 Terminali",
     "  help           Komutları göster",
     "  clear          Ekranı temizle",
     "  mem            Bellek haritasını göster",
@@ -1484,7 +1484,7 @@ static USER_CODE int shell_try_run_builtin(user_shell_state_t* state, const char
     else if (strcmp(command, "mem") == 0) status = shell_run_privileged(PRIV_CMD_MEM, "", "Hata: Bellek haritası gösterilemedi.");
     else if (strcmp(command, "snake") == 0) status = shell_run_privileged(PRIV_CMD_SNAKE, "", "Hata: snake için grafik kipi gerekli.");
     else if (strcmp(command, "settings") == 0) status = shell_run_privileged(PRIV_CMD_SETTINGS, "", "Hata: settings için grafik kipi gerekli.");
-    else if (strcmp(command, "ver") == 0) shell_println("Atak OS 2.0");
+    else if (strcmp(command, "ver") == 0) shell_println("Atak OS A2");
     else if (strcmp(command, "uptime") == 0) {
         char line[96];
         int off = 0;

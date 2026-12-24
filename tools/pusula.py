@@ -55,7 +55,7 @@ def fetch(url):
             raise ValueError("İstek sınırı aşıldı")
         client, path = endpoint(url)
         try:
-            client.request("GET", path, headers={"User-Agent": "AtakSearch/2.0 (Atak OS 2.0 text reader)"})
+            client.request("GET", path, headers={"User-Agent": "AtakSearch/2.0 (Atak OS A2 text reader)"})
             response = client.getresponse()
             if response.status in (301, 302, 303, 307, 308):
                 location = urljoin(url, response.getheader("Location", ""))

@@ -351,6 +351,8 @@ int x64_paging_init(void) {
 
     x64_free_usable_ranges();
     x64_reserve_range(0, X64_RESERVED_PHYS_END);
+    /* Four 8 MiB desktop surfaces, including the 1080p backbuffer. */
+    x64_reserve_range(0x800000ULL, 0x2800000ULL);
 
     identity_limit = managed_phys_limit;
     if (identity_limit < X64_RESERVED_PHYS_END) identity_limit = X64_RESERVED_PHYS_END;

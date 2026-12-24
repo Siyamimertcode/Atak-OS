@@ -60,7 +60,7 @@ dap_lba_lo:
     dd 1
 dap_lba_hi:
     dd 0
-msg_boot    db '[BOOT] Atak OS 2.0 Stage1 loading...', 0x0D, 0x0A, 0
+msg_boot    db '[BOOT] Atak OS A2 Stage1 loading...', 0x0D, 0x0A, 0
 msg_ok      db '[BOOT] Stage2 loaded. Jumping...', 0x0D, 0x0A, 0
 msg_err     db '[ERR]  Disk read failed!', 0x0D, 0x0A, 0
 times 510-($-$$) db 0

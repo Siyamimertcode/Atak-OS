@@ -1,4 +1,4 @@
-"""WSL side of the native Atak OS 2.0 viewer. All channels stay private to this VM."""
+"""WSL side of the native Atak OS A2 viewer. All channels stay private to this VM."""
 import os
 from pathlib import Path
 import re
@@ -75,17 +75,17 @@ def run(base, vm):
 
 def main():
     os.chdir(Path(__file__).resolve().parents[1])
-    image = Path("obj/x86_64/atak-next-x86_64.img")
+    image = Path("obj/x86_64/atak-a2-x86_64.img")
     if not image.exists():
         subprocess.run(["make", "-j6", "all-x86_64"], stdout=sys.stderr, check=True)
     # A build replaces the base image. Keep the user's writable disk separate.
-    disk = Path("atak-2-user.img")
+    disk = Path("atak-a2-user.img")
     if not disk.exists():
         with disk.open("xb") as out:
             out.write(image.read_bytes())
     with tempfile.TemporaryDirectory(prefix="atak-") as path:
         args = ["qemu-system-x86_64", "-m", "128M", "-display", "none",
-                "-drive", f"format=raw,file={disk}", "-serial", "file:obj/atak-2-live.log",
+                "-drive", f"format=raw,file={disk}", "-serial", "file:obj/atak-a2-live.log",
                 "-serial", f"unix:{path}/input,server=on,wait=off",
                 "-monitor", f"unix:{path}/monitor,server=on,wait=off",
                 "-netdev", "user,id=n0", "-device", "rtl8139,netdev=n0", "-no-reboot"]

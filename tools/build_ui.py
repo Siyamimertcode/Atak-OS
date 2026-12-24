@@ -56,7 +56,7 @@ emit('ui_logo_52', pixels([LOGO, '-trim', '+repage', '-bordercolor', 'none',
                            '-gravity', 'center', '-extent', '52x52', '-alpha', 'on'],
                           'rgba', 52*52*4))
 
-for name, text in [('pusula','Atak Search'),('control','Denetim Merkezi'),('brand','Atak OS 2.0')]:
+for name, text in [('pusula','Atak Search'),('control','Denetim Merkezi'),('brand','Atak OS A2')]:
     emit('ui_'+name, pixels(['-size', '204x32', 'xc:black', '-font', 'DejaVu-Sans-Bold',
                              '-pointsize', '22' if name=='pusula' else '17', '-fill', 'white',
                              '-annotate', '+0+23', text], 'gray', 204*32))

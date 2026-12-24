@@ -1,23 +1,25 @@
-# Atak OS 2.0
+# Atak OS A2
 
-Atak OS 2.0 is a hobby operating system for `x86` and `x86_64`.
+Atak OS A2 is a hobby operating system for `x86` and `x86_64`.
+Its kernel is Atak. The separate [Atak OS 2](https://github.com/Siyamimertcode/Atak-OS-Linux) uses Linux.
 It boots from BIOS, has its own bootloader, scheduler, filesystem, GUI, and basic network stack.
 
 ## Windows üzerinde başlatma
 
-[Atak OS 2.0.cmd](Atak%20OS%202.0.cmd) dosyasını çift tıklayın. Windows tarafında Python 3,
+[Atak OS A2.cmd](Atak%20OS%20A2.cmd) dosyasını çift tıklayın. Windows tarafında Python 3,
 Tk ve Pillow, WSL tarafında Ubuntu ve aşağıdaki derleme araçları gerekir.
 Başlatıcı x86_64 sistemini QEMU NAT ve RTL8139 ile çalıştırır. Gelen bağlantı
-yönlendirmesi yoktur. Ana pencerenin adı **Atak OS 2.0 | Atak Search**.
+yönlendirmesi yoktur. Ana pencerenin adı **Atak OS A2 | Atak Search**.
 
-İlk açılışta derlenmiş imajdan bağımsız bir `atak-2-user.img` diski oluşturulur.
+İlk açılışta derlenmiş imajdan bağımsız bir `atak-a2-user.img` diski oluşturulur.
 Sonraki açılışlar aynı diski kullanır. Yeni derleme bu diski güncellemez.
 Yeni sürümü denemek için sanal makineyi kapattıktan sonra kullanıcı diskini
 başka bir adla yedekleyin. Eski dosyalar yeni diske otomatik aktarılmaz.
-Görüntüleyici günlüğü `obj/viewer-2.log`, çekirdek günlüğü `obj/atak-2-live.log` içindedir.
+Görüntüleyici günlüğü `obj/viewer-a2.log`, çekirdek günlüğü `obj/atak-a2-live.log` içindedir.
 
 | Tuş | İşlev |
 | --- | --- |
+| F11 | Görüntüleyicide tam ekranı açar veya kapatır |
 | Ctrl+Boşluk | Uygulama arama. Ok tuşları ve Enter ile seçim |
 | Ctrl+L | Atak Search ve adres alanı |
 | Ctrl+T | Terminal. Komut listesi için `help` |
@@ -28,7 +30,7 @@ Görüntüleyici günlüğü `obj/viewer-2.log`, çekirdek günlüğü `obj/atak
 
 Sağ üstteki simgeler Denetim Merkezi'ni açar. Masaüstü satırı yüzen Dock ve
 klasik alt çubuk arasında geçiş yapar. Klasik düzende ağ simgesini kullanın.
-Saydamlık ve düzen seçimleri oturum boyunca geçerlidir. Sistem İzleyici'de
+Ayarlar’da QEMU standart VGA ile 1024×768, 1280×1024, 1600×900 veya 1920×1080 seçilebilir. 15 saniye içinde onaylanmayan mod geri alınır. Ekran tercihleri /system/display.cfg içinde saklanır. Sistem İzleyici'de
 Enter ile sanal makinenin DNS bağlantısını sınayabilirsiniz. Saat varsayılan
 olarak İstanbul saatini kullanır. Atak Not 1023 bayta kadar metin düzenler.
 Hesap Makinesi tam sayılarla çalışır, % kalan işlemini yapar.
@@ -137,15 +139,15 @@ filesystem, so keep a backup of any guest files you want to preserve.
 
 Main build artifacts are written under:
 
-- `obj/i386/atak-next.img`
-- `obj/x86_64/atak-next-x86_64.img`
+- `obj/i386/atak-a2.img`
+- `obj/x86_64/atak-a2-x86_64.img`
 
 The default `make all` target also exports:
 
 - `kernel.bin`
 - `boot/boot.bin`
 - `boot/stage2.bin`
-- `atak-next.img`
+- `atak-a2.img`
 
 ## Userspace
 

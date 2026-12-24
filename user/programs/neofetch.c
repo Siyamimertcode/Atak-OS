@@ -133,14 +133,14 @@ int main(void) {
     uint32_t uptime_ticks = user_uptime_ticks();
 
     if (userlib_println("       /\\") != 0 ||
-        userlib_println("      /  \\      Atak OS 2.0") != 0 ||
+        userlib_println("      /  \\      Atak OS A2") != 0 ||
         userlib_println("     / /\\ \\") != 0 ||
         userlib_println("    / ____ \\") != 0 ||
         userlib_println("   /_/    \\_\\") != 0 ||
         print_newline() != 0) return 1;
 
-    if (print_label("OS") != 0 || print_text("Atak OS 2.0") != 0 || print_newline() != 0) return 1;
-    if (print_label("Çekirdek") != 0 || print_text("Atak OS 2.0") != 0 || print_newline() != 0) return 1;
+    if (print_label("OS") != 0 || print_text("Atak OS A2") != 0 || print_newline() != 0) return 1;
+    if (print_label("Çekirdek") != 0 || print_text("Atak") != 0 || print_newline() != 0) return 1;
 #if defined(__x86_64__)
     if (print_label("Mimari") != 0 || print_text("x86_64") != 0 || print_newline() != 0) return 1;
 #else

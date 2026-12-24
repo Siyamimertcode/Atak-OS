@@ -25,6 +25,14 @@ typedef struct {
 
 #define MAX_WINDOWS 9
 void init_vbe();
+enum { DISPLAY_MODES = 4 };
+extern const char* const mode_names[DISPLAY_MODES];
+extern int display_choice, display_preview, display_error;
+void display_preferences_init(void);
+void display_preferences_tick(void);
+void display_choose(int index);
+void display_confirm(int keep);
+void display_save(void);
 void vbe_update();
 void vbe_put_pixel(int x, int y, uint32_t color);
 uint32_t vbe_get_pixel(int x, int y);

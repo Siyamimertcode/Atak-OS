@@ -4,9 +4,9 @@ from PIL import Image, ImageTk
 
 home = Path(__file__).resolve().parents[1]
 (home / 'obj').mkdir(exist_ok=True)
-log = open(home / 'obj/viewer-2.log', 'a', encoding='utf-8', buffering=1)
+log = open(home / 'obj/viewer-a2.log', 'a', encoding='utf-8', buffering=1)
 root = tk.Tk()
-root.title('Atak OS 2.0 | Atak Search')
+root.title('Atak OS A2 | Atak Search')
 icon = ImageTk.PhotoImage(Image.open(home / 'assets/atak_logo.png').resize((48,48),Image.Resampling.LANCZOS))
 root.iconphoto(True,icon)
 root.configure(bg='#091019')
@@ -49,7 +49,7 @@ def stream():
         if not stop.is_set():
             traceback.print_exc(file=log)
             log.flush()
-            root.after(1,lambda:root.title('Atak OS 2.0 | Bağlantı kesildi - obj/viewer-2.log'))
+            root.after(1,lambda:root.title('Atak OS A2 | Bağlantı kesildi - obj/viewer-a2.log'))
 
 def draw():
     global screen,view,current
@@ -62,7 +62,7 @@ def draw():
             scale=min(w/img.width,h/img.height)
             width,height=round(img.width*scale),round(img.height*scale)
             left,top=(w-width)//2,(h-height)//2
-            view=(left,top,scale)
+            view=(left,top,scale,img.width,img.height)
             screen=ImageTk.PhotoImage(img.resize((width,height),Image.Resampling.BILINEAR))
             canvas.delete('frame')
             canvas.create_image(left,top,image=screen,anchor='nw',tags='frame')
@@ -75,11 +75,11 @@ def move(event, click=False):
     global pending
     if not view:
         return
-    left, top, scale = view
+    left, top, scale, width, height = view
     x, y = round((event.x-left)/scale), round((event.y-top)/scale)
-    if not click and not (0 <= x < 1280 and 0 <= y < 1024):
+    if not click and not (0 <= x < width and 0 <= y < height):
         return
-    x, y = max(0, min(x, 1279)), max(0, min(y, 1023))
+    x, y = max(0, min(x, width-1)), max(0, min(y, height-1))
     with motion_lock:
         pending = f'M{buttons}{x:04d}{y:04d}'
         if click:
@@ -101,6 +101,9 @@ codes['space'] = 57
 
 def key(event):
     symbol = event.keysym
+    if symbol == "F11":
+        root.attributes("-fullscreen", not root.attributes("-fullscreen"))
+        return "break"
     text = event.char if event.char and event.char.isprintable() else ''
     ctrl = bool(event.state & 4) and not text
     if symbol == 'space' and event.state & 4:

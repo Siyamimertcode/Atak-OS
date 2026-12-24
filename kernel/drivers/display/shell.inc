@@ -2,7 +2,38 @@
 static const char* months[]={"Ocak","Şubat","Mart","Nisan","Mayıs","Haziran",
                               "Temmuz","Ağustos","Eylül","Ekim","Kasım","Aralık"};
 
+/* Sample before compositing so the blur never reads its own output. */
+static void blur_backdrop(ui_rect_t r, int radius) {
+    static uint32_t samples[145][245];
+    if (r.w>1920 || r.h>1080 || r.w<1 || r.h<1) return;
+    for (int j=0;j<=r.h/8+1;j++) for (int i=0;i<=r.w/8+1;i++) {
+        unsigned red=0,green=0,blue=0;
+        for (int y=-6;y<=6;y+=4) for (int x=-6;x<=6;x+=4) {
+            int px=r.x+i*8+x, py=r.y+j*8+y;
+            if (px<0) px=0;
+            if (py<0) py=0;
+            if (px>=mode_info->width) px=mode_info->width-1;
+            if (py>=mode_info->height) py=mode_info->height-1;
+            uint32_t c=vbe_get_pixel(px,py);
+            red+=(c>>16)&255;
+            green+=(c>>8)&255;
+            blue+=c&255;
+        }
+        samples[j][i]=((red/16)<<16)|((green/16)<<8)|(blue/16);
+    }
+    for (int y=0;y<r.h;y++) for (int x=0;x<r.w;x++) {
+        int dx=x<radius?radius-x:x>=r.w-radius?x-r.w+radius+1:0;
+        int dy=y<radius?radius-y:y>=r.h-radius?y-r.h+radius+1:0;
+        if (dx*dx+dy*dy>radius*radius) continue;
+        int i=x/8,j=y/8,weight=(x%8)*32;
+        uint32_t a=vbe_mix_color(samples[j][i+1],samples[j][i],weight);
+        uint32_t b=vbe_mix_color(samples[j+1][i+1],samples[j+1][i],weight);
+        vbe_put_pixel(r.x+x,r.y+y,vbe_mix_color(b,a,(y%8)*32));
+    }
+}
+
 static void glass(ui_rect_t r, int radius) {
+    if (!ui_opaque) blur_backdrop(r,radius);
     vbe_draw_shadow(r.x,r.y,r.w,r.h,radius);
     vbe_draw_rounded_rect(r.x,r.y,r.w,r.h,radius,0xcfeaff,ui_opaque?255:108);
     vbe_draw_rounded_rect(r.x+1,r.y+1,r.w-2,r.h-2,radius-1,0x07162d,ui_opaque?255:189);
@@ -17,17 +48,18 @@ static void draw_dock(window_t* list,int count,int active,int hover) {
         ui_rect_t r=ui_bar_item(w,h,i);
         int hot=hover==i;
         int cx=r.x+r.w/2;
-        int top=r.y+((hot && i!=UI_START)?0:5);
+        int icon=hot?62:52;
+        int top=r.y+57-icon;
         if (hot) {
             const char* tip=i==UI_START?"Uygulamalar":app_names[i];
             int size=text_width(tip)+30;
             ui_draw_chip(cx-size/2,dock.y-44,size,32,UI_SURFACE_1,UI_TEXT,tip);
         }
         if (i==UI_START) {
-            draw_logo(cx-26,top,52);
+            draw_logo(cx-icon/2,top,icon);
         } else {
-            vbe_draw_rounded_rect(cx-26,top+3,52,52,14,0x020a1d,88);
-            draw_tile(i,cx-26,top,52);
+            vbe_draw_rounded_rect(cx-icon/2,top+3,icon,icon,icon*28/100,0x020a1d,88);
+            draw_tile(i,cx-icon/2,top,icon);
         }
         for (int j=0;j<count;j++) {
             if ((int)list[j].type!=i || !list[j].visible) continue;

@@ -111,7 +111,7 @@ void nwm_init_windows() {
     windows[3].id = 3;
     windows[4].type = WIN_TYPE_SETTINGS;
     windows[4].x = 220; windows[4].y = 110;
-    windows[4].w = 520; windows[4].h = 330;
+    windows[4].w = 596; windows[4].h = 516;
     strcpy(windows[4].title, "Ayarlar");
     windows[4].visible = 0;
     windows[4].minimized = 0;
@@ -343,6 +343,22 @@ static int settings_handle_click(window_t* win, int mx, int my) {
     if (local_x < 0 || local_y < 0 || local_x >= cw || local_y >= ch) return 0;
     if (!user_settings_running()) launch_user_settings();
 
+    if (local_y>=322 && local_y<358 && local_x>=28 && local_x<556 && (local_x-28)%132<126) {
+        display_choose((local_x-28)/132);
+        return 1;
+    }
+    if (local_y>=370 && local_y<406) {
+        if (display_preview) {
+            if (local_x>=238 && local_x<370) display_confirm(0);
+            if (local_x>=380 && local_x<546) display_confirm(1);
+        } else {
+            if (local_x>=28 && local_x<286) ui_classic=!ui_classic;
+            else if (local_x>=292 && local_x<550) ui_opaque=!ui_opaque;
+            else return 0;
+            display_save();
+        }
+        return 1;
+    }
     if (local_y >= 130 && local_y <= 152) {
         if (local_x >= 216 && local_x <= 278) {
             queue_user_settings_event(USER_SETTINGS_EVT_ADJUST_OFFSET, -30);
@@ -601,14 +617,14 @@ static void boot_fatal(const char* headline, const char* detail) {
         init_vbe();
         kernel_graphics_ready = 1;
         vbe_clear(0x180000);
-        vbe_draw_string(20, 20, "Atak OS 2.0 başlatılamadı", 0xFFFFFF);
+        vbe_draw_string(20, 20, "Atak OS A2 başlatılamadı", 0xFFFFFF);
         if (headline) vbe_draw_string(20, 54, headline, 0xFFB3B3);
         if (detail) vbe_draw_string(20, 78, detail, 0xFFE4A3);
         vbe_draw_string(20, 112, "See serial log for more details.", 0xFFFFFF);
         vbe_update();
     } else {
         boot_text_clear(0x1F);
-        boot_text_write_line(0, "Atak OS 2.0 başlatılamadı", 0x1F);
+        boot_text_write_line(0, "Atak OS A2 başlatılamadı", 0x1F);
         if (headline) boot_text_write_line(2, headline, 0x4F);
         if (detail) boot_text_write_line(4, detail, 0x1F);
         boot_text_write_line(6, "See serial log for more details.", 0x1E);
@@ -941,12 +957,12 @@ void gpf_handler(arch_trap_frame_t* frame) {
     process_debug_dump("gpf");
 
     if (!kernel_graphics_ready) {
-        panic_text_exception("!!! ATAK OS 2.0 GPF (RING 3 CRASH) !!!", 0, 0, frame);
+        panic_text_exception("!!! ATAK OS A2 GPF (RING 3 CRASH) !!!", 0, 0, frame);
         panic_halt();
     }
 
     vbe_clear(0x880000); // Red
-    vbe_draw_string(20, 20, "!!! ATAK OS 2.0 GPF (RING 3 CRASH) !!!", 0xFFFFFF);
+    vbe_draw_string(20, 20, "!!! ATAK OS A2 GPF (RING 3 CRASH) !!!", 0xFFFFFF);
     
     char buf[64];
 #if UINTPTR_MAX > 0xFFFFFFFFU
@@ -996,17 +1012,17 @@ void gpf_handler(arch_trap_frame_t* frame) {
 void page_fault_handler(arch_trap_frame_t* frame) {
     panic_log_current_process();
     process_debug_dump("page-fault");
-    panic_simple_exception("page fault", "!!! ATAK OS 2.0 PAGE FAULT !!!", 0x1A0000,
+    panic_simple_exception("page fault", "!!! ATAK OS A2 PAGE FAULT !!!", 0x1A0000,
                            "Fault Addr:", arch_read_fault_address(), frame);
 }
 
 void invalid_opcode_handler(arch_trap_frame_t* frame) {
-    panic_simple_exception("invalid opcode", "!!! ATAK OS 2.0 INVALID OPCODE !!!", 0x341400,
+    panic_simple_exception("invalid opcode", "!!! ATAK OS A2 INVALID OPCODE !!!", 0x341400,
                            0, 0, frame);
 }
 
 void stack_fault_handler(arch_trap_frame_t* frame) {
-    panic_simple_exception("stack fault", "!!! ATAK OS 2.0 STACK FAULT !!!", 0x301400,
+    panic_simple_exception("stack fault", "!!! ATAK OS A2 STACK FAULT !!!", 0x301400,
                            0, 0, frame);
 }
 
@@ -1553,7 +1569,7 @@ static void smoke_process_main(void* arg) {
     serial_write_hex32((uint32_t)hello_idx);
     serial_write_char('\n');
 
-    if (smoke_expect_exact_output("ver", "Atak OS 2.0\n") != 0) {
+    if (smoke_expect_exact_output("ver", "Atak OS A2\n") != 0) {
         failed = 1;
         smoke_log_result("system-name", 0);
     } else smoke_log_result("system-name", 1);
@@ -1576,7 +1592,7 @@ static void smoke_process_main(void* arg) {
     } else smoke_log_result("echo", 1);
 
     if (smoke_expect_output_contains("/bin/cat /home/user/Desktop/readme.txt",
-                                     "Atak OS 2.0 masaüstüne hoş geldiniz!",
+                                     "Atak OS A2 masaüstüne hoş geldiniz!",
                                      "Bu klasördeki dosyalar masaüstünde görünür.") != 0) {
         failed = 1;
         smoke_log_result("cat", 0);
@@ -1754,7 +1770,7 @@ void print_prompt() {
 }
 
 static void print_text_fallback_banner() {
-    vga_print_color("\n  Atak OS 2.0 Text Fallback Mode\n", 0x0E);
+    vga_print_color("\n  Atak OS A2 Text Fallback Mode\n", 0x0E);
     vga_print_color("  ========================\n", 0x0E);
     vga_println("  Graphics init unavailable; continuing on VGA text console.");
     vga_println("  GUI apps are disabled in this mode.");
@@ -1781,6 +1797,7 @@ static void console_process_entry(void* arg) {
 
 static void desktop_process_main(void) {
     desktop_init();
+    display_preferences_init();
     int desk_dir_idx = fs_find_node("/home/user/Desktop");
     int ctx_visible = 0, ctx_x = 0, ctx_y = 0;
     const char* ctx_items_desk[] = {"Yeni dosya", "Yeni klasör", "Yenile"};
@@ -1817,6 +1834,7 @@ static void desktop_process_main(void) {
             file_offset=0;
         }
         desktop_poll();
+        display_preferences_tick();
         mx = get_mouse_x();
         my = get_mouse_y();
         lp = mouse_left_pressed();
@@ -1937,8 +1955,8 @@ static void desktop_process_main(void) {
                     ui_open_menu(ui_menu==MENU_APPS ? 0 : MENU_APPS);
                 else if (item==UI_NETWORK)
                     ui_open_menu(ui_menu==MENU_CONTROL ? 0 : MENU_CONTROL);
-                else if (item==UI_CLASSIC) { ui_classic=!ui_classic; ui_open_menu(0); }
-                else if (item==UI_GLASS) ui_opaque=!ui_opaque;
+                else if (item==UI_CLASSIC) { ui_classic=!ui_classic; display_save(); ui_open_menu(0); }
+                else if (item==UI_GLASS) { ui_opaque=!ui_opaque; display_save(); }
                 else if (item!=UI_MENU_PANEL) {
                     ui_open_menu(0);
                     if (item==UI_CLOCK) desktop_select(WIN_TYPE_CALENDAR);
@@ -2329,7 +2347,7 @@ void kmain() {
     }
     clear_screen();
     if (screen_is_graphics_enabled()) {
-        vga_print_color("\n  Atak OS 2.0\n", 0x0B);
+        vga_print_color("\n  Atak OS A2\n", 0x0B);
         vga_print_color("  ========================\n", 0x0B);
         vga_println("  Komutları görmek için help yazın.");
         nwm_init_windows();

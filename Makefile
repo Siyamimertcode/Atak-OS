@@ -1,4 +1,4 @@
-# Atak OS 2.0 Makefile
+# Atak OS A2 Makefile
 
 CC = gcc
 LD = ld
@@ -40,7 +40,7 @@ I386_KERNEL_OBJECTS = $(I386_ASM_OBJECTS) $(I386_C_OBJECTS) $(I386_USER_EMBED_OB
 I386_BOOT_BIN = $(I386_OBJ_DIR)/boot/boot.bin
 I386_STAGE2_BIN = $(I386_OBJ_DIR)/boot/stage2.bin
 I386_KERNEL_BIN = $(I386_OBJ_DIR)/kernel.bin
-I386_IMAGE = $(I386_OBJ_DIR)/atak-next.img
+I386_IMAGE = $(I386_OBJ_DIR)/atak-a2.img
 
 X86_64_OBJ_DIR = $(OBJ_DIR)/x86_64
 X86_64_CFLAGS = -m64 $(COMMON_CFLAGS) -I$(KERN_DIR)/arch/x86_64 $(KERNEL_INCLUDE_FLAGS) -mno-red-zone -mgeneral-regs-only -mno-mmx -mno-sse -mno-sse2 -msoft-float -Os -fomit-frame-pointer
@@ -81,11 +81,11 @@ X86_64_KERNEL_ELF = $(X86_64_OBJ_DIR)/kernel64.elf
 X86_64_KERNEL_BIN = $(X86_64_OBJ_DIR)/kernel64.bin
 X86_64_BOOT_BIN = $(X86_64_OBJ_DIR)/boot/boot.bin
 X86_64_STAGE2_BIN = $(X86_64_OBJ_DIR)/boot/stage2.bin
-X86_64_IMAGE = $(X86_64_OBJ_DIR)/atak-next-x86_64.img
+X86_64_IMAGE = $(X86_64_OBJ_DIR)/atak-a2-x86_64.img
 
 # Windows (MinGW) 'ld -o raw_binary_file' seklinde tam duz ciktivermeyebilir
 # Buna objcopy destek cikar (Fakat biz PE-O yapisindan objcopy cekecegiz)
-# Eger atak-next.img boyutu sacmalarsa LDFLAGS uzerinden --oformat binary zorlanabilir.
+# Eger atak-a2.img boyutu sacmalarsa LDFLAGS uzerinden --oformat binary zorlanabilir.
 
 .PHONY: all all-i386 all-x86_64 clean export-i386-artifacts pre-build run-i386 run-net run-net-i386 run-x86_64 run-x86_64-gui run-x86_64-headless run-x86_64-net user-programs user-programs-i386 user-programs-x86_64
 .SECONDARY: $(I386_USER_BINARIES) $(X86_64_USER_BINARIES) $(X86_64_KERNEL_ELF)
@@ -110,7 +110,7 @@ export-i386-artifacts: $(I386_IMAGE)
 	cp $(I386_BOOT_BIN) $(BOOT_DIR)/boot.bin
 	cp $(I386_STAGE2_BIN) $(BOOT_DIR)/stage2.bin
 	cp $(I386_KERNEL_BIN) kernel.bin
-	cp $(I386_IMAGE) atak-next.img
+	cp $(I386_IMAGE) atak-a2.img
 
 $(I386_BOOT_BIN): $(BOOT_DIR)/boot.asm $(I386_STAGE2_BIN)
 	@mkdir -p $(dir $@)
@@ -238,23 +238,23 @@ $(X86_64_IMAGE): $(X86_64_BOOT_BIN) $(X86_64_STAGE2_BIN) $(X86_64_KERNEL_BIN) $(
 	@echo "[OK] x86_64 image: $@"
 
 clean:
-	rm -rf $(OBJ_DIR) $(BOOT_DIR)/*.bin atak-next.img kernel.bin kernel64.elf kernel64.bin kernel.tmp
+	rm -rf $(OBJ_DIR) $(BOOT_DIR)/*.bin atak-a2.img kernel.bin kernel64.elf kernel64.bin kernel.tmp
 
 run-i386: all-i386
-	qemu-system-i386 -name "Atak OS 2.0" -m 128M -drive format=raw,file=$(I386_IMAGE)
+	qemu-system-i386 -name "Atak OS A2" -m 128M -drive format=raw,file=$(I386_IMAGE)
 
 run-net-i386: all-i386
-	qemu-system-i386 -name "Atak OS 2.0" -m 128M -drive format=raw,file=$(I386_IMAGE) -netdev user,id=n0 -device rtl8139,netdev=n0
+	qemu-system-i386 -name "Atak OS A2" -m 128M -drive format=raw,file=$(I386_IMAGE) -netdev user,id=n0 -device rtl8139,netdev=n0
 
 run-net: run-x86_64-net
 
 run-x86_64: run-x86_64-headless
 
 run-x86_64-headless: all-x86_64
-	qemu-system-x86_64 -name "Atak OS 2.0" -m 128M -drive format=raw,file=$(X86_64_IMAGE) -serial stdio -display none -no-reboot -no-shutdown
+	qemu-system-x86_64 -name "Atak OS A2" -m 128M -drive format=raw,file=$(X86_64_IMAGE) -serial stdio -display none -no-reboot -no-shutdown
 
 run-x86_64-gui: all-x86_64
-	qemu-system-x86_64 -name "Atak OS 2.0" -m 128M -drive format=raw,file=$(X86_64_IMAGE) -serial stdio -no-reboot -no-shutdown
+	qemu-system-x86_64 -name "Atak OS A2" -m 128M -drive format=raw,file=$(X86_64_IMAGE) -serial stdio -no-reboot -no-shutdown
 
 run-x86_64-net: all-x86_64
-	qemu-system-x86_64 -name "Atak OS 2.0" -m 128M -drive format=raw,file=$(X86_64_IMAGE) -serial stdio -netdev user,id=n0 -device rtl8139,netdev=n0 -no-reboot -no-shutdown
+	qemu-system-x86_64 -name "Atak OS A2" -m 128M -drive format=raw,file=$(X86_64_IMAGE) -serial stdio -netdev user,id=n0 -device rtl8139,netdev=n0 -no-reboot -no-shutdown

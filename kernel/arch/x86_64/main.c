@@ -443,7 +443,7 @@ static void shell_execute_command(char* command) {
         return;
     }
     if (strcmp(trimmed, "ver") == 0) {
-        vga_println("Atak OS 2.0 x86_64 Phase 10 native shell");
+        vga_println("Atak OS A2 x86_64 Phase 10 native shell");
         return;
     }
     if (strncmp(trimmed, "cd ", 3) == 0) {
@@ -588,7 +588,7 @@ cleanup:
 
 static void phase8_smoke_process_main(void* arg) {
     static const char readme_text[] =
-        "Atak OS 2.0 masaüstüne hoş geldiniz!\n"
+        "Atak OS A2 masaüstüne hoş geldiniz!\n"
         "Bu klasördeki dosyalar masaüstünde görünür.\n";
     char output[1536];
     int command_status = -1;
@@ -707,7 +707,7 @@ void phase8_x86_64_main(void) {
     if (smoke_pid < 0) phase8_panic("phase8 smoke process creation failed");
 
     x64_sti();
-    vga_println("Atak OS 2.0 x86_64 Phase 10");
+    vga_println("Atak OS A2 x86_64 Phase 10");
     vga_println("Running ELF64 native smoke suite...");
     scheduler_start();
     phase8_halt_forever();
