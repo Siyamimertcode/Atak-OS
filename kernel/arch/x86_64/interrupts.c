@@ -4,6 +4,7 @@
 #include "cpu.h"
 #include "gdt.h"
 #include "process.h"
+#include "usermode.h"
 #include "x64_serial.h"
 
 typedef struct {
@@ -44,6 +45,7 @@ static x64_expected_fault_t expected_fault;
 extern volatile uint32_t timer_ticks;
 
 extern void x64_isr_default(void);
+extern void x64_isr_divide(void);
 extern void x64_isr_invalid_opcode(void);
 extern void x64_isr_double_fault(void);
 extern void x64_isr_gpf(void);
@@ -173,6 +175,7 @@ void x64_interrupt_init(void) {
         x64_idt_set_gate(i, x64_isr_default, 0x8EU, 0U);
     }
 
+    x64_idt_set_gate(0, x64_isr_divide, 0x8EU, 0U);
     x64_idt_set_gate(6, x64_isr_invalid_opcode, 0x8EU, 0U);
     x64_idt_set_gate(8, x64_isr_double_fault, 0x8EU, 1U);
     x64_idt_set_gate(13, x64_isr_gpf, 0x8EU, 0U);
@@ -271,6 +274,15 @@ void x64_interrupt_dispatch(x64_trap_frame_t* frame) {
 
     if (!frame) x64_panic_halt();
 
+    if ((frame->cs & 3U) == 3U &&
+        (frame->vector == 0 || frame->vector == 6 || frame->vector == 13 || frame->vector == 14) &&
+        usermode_schedule_current_process_exit(128 + (int)frame->vector) == 0) {
+        x64_serial_write("[ring3] process terminated, vector=");
+        x64_serial_write_hex64(frame->vector);
+        x64_serial_write_char('\n');
+        return;
+    }
+
     switch (frame->vector) {
         case 32:
             pit_ticks++;
@@ -283,6 +295,16 @@ void x64_interrupt_dispatch(x64_trap_frame_t* frame) {
                 x64_serial_write_char('\n');
             }
             x64_pic_eoi(frame->vector);
+            if ((frame->cs & 3U) == 3U && process_current() &&
+                process_current()->kind == PROCESS_KIND_USER) {
+                static int preemption_logged;
+                if (!preemption_logged) {
+                    x64_serial_write_line("[ring3] PIT preemption");
+                    preemption_logged = 1;
+                }
+                user_yield_handler((arch_trap_frame_t*)frame);
+                user_kernel_return_mode = USER_KERNEL_RETURN_KERNEL;
+            }
             return;
 
         case 33:

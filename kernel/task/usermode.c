@@ -1,4 +1,7 @@
 #include "usermode.h"
+#ifdef __x86_64__
+#include "x64_paging.h"
+#endif
 #include "paging.h"
 #include "process.h"
 #include "serial.h"
@@ -661,6 +664,7 @@ static void dispatch_user_task(user_task_kind_t kind, arch_trap_frame_t* context
     }
 
     save_user_runtime_state(&saved_state);
+    exec_deactivate_address_space();
     active_user_task = kind;
     /* User traps must land on a clean kernel stack; otherwise INT frames overwrite
        the suspended process stack frame that run_user_task will later resume. */
@@ -706,7 +710,13 @@ int usermode_run_external_process(process_t* proc) {
     arch_set_kernel_stack(trap_stack_top);
     sanitize_user_context(&proc->arch.user_frame);
     user_current_task_frame_ptr = &proc->arch.user_frame;
+#ifdef __x86_64__
+    x64_select_root(proc->user_space.page_root);
+#endif
     arch_enter_user(&proc->arch.user_frame);
+#ifdef __x86_64__
+    x64_select_root(0);
+#endif
     restore_user_runtime_state(&saved_state);
     arch_set_kernel_stack(resume_stack_top);
     return 0;

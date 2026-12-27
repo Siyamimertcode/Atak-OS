@@ -11,6 +11,7 @@
 #include "cpu.h"
 #include "pci.h"
 #include "storage.h"
+#include "live.h"
 #include "vbe.h"
 #include "desktop.h"
 #include "mouse.h"
@@ -643,7 +644,7 @@ static void panic_text_exception(const char* title, const char* aux_label, uintp
 }
 
 static int boot_framebuffer_available() {
-    return *(uint32_t*)(0x6100 + 40) != 0 &&
+    return (LIVE_BOOT || *(uint32_t*)(0x6100 + 40) != 0) &&
            vbe_get_width() != 0 &&
            vbe_get_height() != 0 &&
            vbe_get_bpp() != 0;
@@ -1670,7 +1671,7 @@ static void smoke_process_main(void* arg) {
         smoke_log_result("tls-selftest", 0);
     } else smoke_log_result("tls-selftest", 1);
 
-    if (net_is_available()) {
+    if (!LIVE_BOOT && net_is_available()) {
         if (smoke_expect_output_contains("https https://www.python.com/",
                                          "HTTP GET        : https://www.python.com/\n",
                                          "HTTP/") != 0) {
@@ -1910,6 +1911,8 @@ static void desktop_process_main(void) {
             file_offset=0;
         }
         desktop_poll();
+        if (ui_power_request==MENU_SHUTDOWN) poweroff_system();
+        if (ui_power_request==MENU_RESTART) reboot_system();
         display_preferences_tick();
         mx = get_mouse_x();
         my = get_mouse_y();
@@ -1963,6 +1966,12 @@ static void desktop_process_main(void) {
             exp_drag_source_dir = -1;
             exp_drag_armed = 0;
             gui_needs_redraw = 1;
+        }
+        if (ui_menu==MENU_SYSTEM || ui_menu==MENU_RESTART || ui_menu==MENU_SHUTDOWN) {
+            ctx_visible=0;
+            if (rp && !last_rp) ui_open_menu(MENU_CLOSED);
+            else if (lp && !last_lp) ui_system_select(item);
+            goto process_done;
         }
         if (ui_menu==MENU_TOOLS) {
             ctx_visible=0;
@@ -2043,7 +2052,9 @@ static void desktop_process_main(void) {
                  goto process_done;
             }
             if (over_bar || ui_menu) {
-                if (item==UI_START || item==UI_SEARCH)
+                if (item==UI_STATUS || (ui_classic && item==UI_START))
+                    ui_open_menu(MENU_SYSTEM);
+                else if (item==UI_START || item==UI_SEARCH)
                     ui_open_menu(ui_menu==MENU_APPS ? 0 : MENU_APPS);
                 else if (item==UI_NETWORK)
                     ui_open_menu(ui_menu==MENU_CONTROL ? 0 : MENU_CONTROL);
@@ -2090,17 +2101,16 @@ static void desktop_process_main(void) {
                         resizing=hit->type;
                         restored[resizing].w=0;
                     } else if (my < windows[hit_win].y + 40) {
-                        if (mx >= windows[hit_win].x + windows[hit_win].w - 34) {
+                        int action=ui_window_action(hit,mx,my);
+                        if (action==UI_CLOSE) {
                             if (windows[hit_win].type == WIN_TYPE_SNAKE) stop_user_snake();
                             if (windows[hit_win].type == WIN_TYPE_PUSULA) web_leave();
                             windows[hit_win].visible = 0; focus_top_window();
-                        } else if (mx >= windows[hit_win].x + windows[hit_win].w - 66) {
+                        } else if (action==UI_MINIMIZE) {
                             windows[hit_win].minimized = 1; focus_top_window();
+                        } else if (action==UI_ZOOM) {
+                            if (ui_resizable(hit->type)) fit_window(hit,0);
                         } else {
-                            if (ui_resizable(hit->type) && mx>=hit->x+hit->w-96) {
-                                fit_window(hit,0);
-                                goto process_done;
-                            }
                             dragging_idx = hit->type;
                             drag_off_x = mx - windows[hit_win].x;
                             drag_off_y = my - windows[hit_win].y;
@@ -2309,6 +2319,17 @@ static void desktop_process_main(void) {
         }
         
         process_done: (void)0;
+        if (mouse_moved || gui_needs_redraw || lp!=last_lp || rp!=last_rp) {
+            int hot=UI_NONE;
+            if (!ui_menu && !ctx_visible && !over_bar && !lp && nwm_find_window_at(mx,my)<0 &&
+                !(ui_widget && ui_contains(ui_widget_bounds(width),mx,my))) {
+                int target=get_desktop_click_target(mx,my);
+                if (target!=DESKTOP_CLICK_TARGET_NONE)
+                    hot=target>=DESKTOP_CLICK_TARGET_FILE_BASE ?
+                        target-DESKTOP_CLICK_TARGET_FILE_BASE+DESKTOP_SHORTCUTS : target-1;
+            }
+            if (ui_hot_icon!=hot) { ui_hot_icon=hot; gui_needs_redraw=1; }
+        }
         int sidx = nwm_get_idx_by_type(WIN_TYPE_SNAKE);
         if (sidx != -1 && windows[sidx].visible && !user_snake_running() && !snk_dead && (timer_ticks - last_snk_tick > 10)) {
             last_snk_tick = timer_ticks;
@@ -2345,6 +2366,11 @@ static void desktop_process_main(void) {
             read_rtc(); last_clock_tick = timer_ticks; gui_needs_redraw = 1;
         }
         run_user_tasks();
+        if (mouse_moved && active_window_idx>=0) {
+            window_t* active=&windows[active_window_idx];
+            if (ui_window_action(active,mx,my)!=ui_window_action(active,last_mx,last_my))
+                gui_needs_redraw=1;
+        }
         if (ui_animating() || gui_needs_redraw || lp != last_lp || rp != last_rp || cmd_ready) {
             vbe_compose_scene(windows, window_count, active_window_idx, ui_menu, desk_dir_idx, drag_file_idx, mx, my, ctx_visible, ctx_x, ctx_y, ctx_items, ctx_count, ctx_selected);
             vbe_prepare_frame_from_composition();
@@ -2437,6 +2463,13 @@ void kmain() {
     storage_init();
     usermode_debug_dump("post-storage");
     if (init_fs()!=0) boot_fatal("Filesystem mount failed.", "Disk left intact. Check the directory and storage device.");
+    if (LIVE_BOOT && LIVE_INFO->import_size && LIVE_INFO->import_size <= LIVE_IMPORT_LIMIT) {
+        const char* path = "/home/user/Desktop/ATAKIN.TXT";
+        if (fs_find_node(path) >= 0) serial_write_line("[fat] existing file preserved");
+        else if (fs_write_file_raw(path,LIVE_IMPORT,LIVE_INFO->import_size) == (int)LIVE_INFO->import_size)
+            serial_write_line("[fat] ATAKIN.TXT imported");
+        else serial_write_line("[fat] import failed");
+    }
     usermode_debug_dump("post-fs");
     rtc_init_timezone();
     read_rtc();

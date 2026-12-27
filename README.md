@@ -2,13 +2,41 @@
 
 Atak OS A2 is a hobby operating system for `x86` and `x86_64`.
 Its kernel is Atak. The separate [Atak OS 2](https://github.com/Siyamimertcode/Atak-OS-Linux) uses Linux.
-It boots from BIOS, has its own bootloader, scheduler, filesystem, GUI, and basic network stack.
+It boots from BIOS or experimental x86_64 UEFI and has its own bootloader, scheduler, filesystem, GUI, and basic network stack.
+
+## Atak OS A2 · UEFI Preview 4
+
+[Kurulum paketini indir](https://github.com/Siyamimertcode/Atak-OS/releases/download/a2-uefi-preview.4/Atak-OS-A2-UEFI.zip) · [Kurulum ve uyumluluk](KURULUM.md) · [Sürüm dosyaları ve SHA-256](https://github.com/Siyamimertcode/Atak-OS/releases/tag/a2-uefi-preview.4)
+
+Windows x64 üzerinde Python 3.11+ ve QEMU x64 ile ZIP'i çıkarıp **Atak-Windows.cmd** dosyasını açın.
+Sol üstteki **Atak OS A2** menüsünden uygulamalara, ayarlara, sistem izleyicisine ve güç seçeneklerine erişebilirsiniz.
+Yön tuşları ve Enter ile seçim yapabilir, Esc ile iptal edebilirsiniz. Masaüstü simgeleri imlecin altında vurgulanır.
+
+![Atak OS sistem menüsü](Atak%20OS%20A2%20Screenshot/23-Sistem-Menusu.png)
+
+[Masaüstü simgelerinin üzerine gelindiğinde görünen vurgu](Atak%20OS%20A2%20Screenshot/24-Simge-Vurgusu.png)
+
+## Live USB ve UEFI kurulumu
+
+[Kurulum kılavuzu](KURULUM.md) · [GitHub indirmeleri](https://github.com/Siyamimertcode/Atak-OS/releases)
+
+UEFI önizlemesini önce sanal makinede deneyin. `make uefi` GPT disk imajını,
+`make test-uefi` ayrıca VDI dosyasını üretir. UEFI açılışında Enter masaüstünü
+başlatır. I tuşu önceden hazırlanmış ayrı bir ATAKDEST bölümüne önyükleme
+dosyalarını kurar. **Varsayılan oturum dosyaları RAM'dedir.** QEMU üzerinde
+`bash tools/run-uefi.sh --persistent` komutuyla başlatıp N tuşuna basarak
+ayrı bir AtakFS v1 sanal NVMe diski kullanabilirsiniz.
+Preview 3, bu diskte dizin günlüğünü ve kesintiden sonra kurtarmayı destekler.
+Sanal makine kapalıyken `python3 tools/atakfs.py tools/AtakFS.img --check`
+ile kaynak dizininden başlatılan oturumun diskini salt okunur inceleyebilirsiniz.
+Fiziksel laptop uyumluluğu doğrulanmadı. Aşağıdaki BIOS imajları sanal makine
+içindir ve ilk ATA diskine yazabilir.
 
 ![Atak OS A2 masaüstü](Atak%20OS%20A2%20Screenshot/01-Masaustu.png)
 
 [Atak OS A2 ekran görüntüleri](Atak%20OS%20A2%20Screenshot/) · [Önceki sürüm](Atak%202.0%20Screenshot/)
 
-## Windows üzerinde başlatma
+## Eski BIOS sürümünü Windows üzerinde başlatma
 
 [Atak OS A2.cmd](Atak%20OS%20A2.cmd) dosyasını çift tıklayın. Windows tarafında Python 3,
 Tk ve Pillow, WSL tarafında Ubuntu ve aşağıdaki derleme araçları gerekir.
@@ -62,6 +90,23 @@ F9 kilidi yalnızca açık Windows görüntüleyicisini kapsar. Kullanıcı hesa
 
 ### Atak Search
 
+Kaynak dizininden yerel Windows UEFI önizlemesi için `tools/launch_windows.pyw` bu bilgisayardaki
+`obj/win` altında QEMU, OVMF ve `make uefi` ile üretilen imajı kullanır.
+Bu dosyalar Git deposunda yer almaz. `make clean` yerel çalışma ortamını da kaldırır.
+Bu başlatıcı RTL8139 ile QEMU NAT açar. Web isteklerini ayrı bir COM2 kanalıyla
+Windows'taki Python yardımcısına iletir. HTTPS doğrulamasını yardımcı yapar.
+Aramalar Türkçe Vikipedi'ye gönderilebilir. `atak://help` çevrimdışı çalışır.
+Ctrl+1–4 sekme seçer, Ctrl+W geçerli sekmeyi temizler ve ilk sekmeye döner.
+Atak Not'ta Ctrl+P, açık metni kaydetmeden Atak Search'te önizler.
+`atak://note` ve `atak://help` ağ bağlantısı olmadan açılır. Metni düzenledikten
+sonra Ctrl+P ile tekrar açabilir veya önizleme sekmesinde Ctrl+R ile yenileyebilirsiniz.
+Önizleme başlık, paragraf, satır sonu, liste öğesi, alıntı ve tam HTTP(S) adresli
+bağlantıları destekler. Örnek olarak `<h1>Merhaba</h1><p>Atak Not</p>` yazın.
+Metin web yardımcısına gönderilmez. Dış bağlantılar ancak kullanıcı açtığında
+yardımcıya iletilir. CSS, betikler ve görseller işlenmez.
+Sağ üstte kırmızı kapatır, sarı küçültür, yeşil büyütür veya önceki boyuta döner.
+Sabit boyutlu uygulamalarda büyütme pasiftir.
+
 Üç normal sekme ve bir gizli sekme bulunur. Bir istek tamamlandığında Ctrl+Tab ile geçiş yapılabilir. Ctrl+D favoriyi ekler veya kaldırır. Ctrl+R adresi yeniden yükler. Ctrl+S görüntülenen metni /home/user/Downloads içine kaydeder. Son 12 adres ve 12 favori diskte tutulur. Ana sayfada her listenin son beş kaydı gösterilir. Gizli sekme geçmişe yazmaz ve uygulama kapanırken temizlenir. Gizli sekmede kaydedilen dosyalar diskte kalır. Ağ istekleri bağlantı sağlayıcısından gizlenmez.
 
 
@@ -70,7 +115,7 @@ ve oturum geçmişindeki eşleşmeleri sıralar ve Türkçe Vikipedi'den öneril
 getirir. Aramalar bu servise gönderilir. Tab bağlantıları seçer, Enter açar,
 Esc geri döner. Ana düğmesi son ziyaretleri gösterir.
 
-Uygulama ve çizim çekirdekte çalışır. Windows başlatıcısının WSL içinde
+Uygulama ve çizim çekirdekte çalışır. Eski BIOS başlatıcısının WSL içinde
 açtığı `tools/bridge.py` yardımcısı COM2 üzerinden klavye, fare ve sayfa
 verilerini iletir. `tools/pusula.py` herkese açık IPv4 adreslerinde HTTP ve
 HTTPS üzerinden yalnızca GET kullanır. HTTPS sertifikası ana sistemde

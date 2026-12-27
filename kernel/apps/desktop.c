@@ -1,4 +1,6 @@
 #include "desktop.h"
+#include "live.h"
+#include "storage.h"
 #include "string.h"
 #include "mouse.h"
 #include "editor.h"
@@ -21,6 +23,7 @@ const char* const app_names[APP_COUNT] = {
     "Hesap Makinesi","Takvim","Sistem İzleyici"
 };
 int ui_classic, ui_opaque, ui_menu, ui_matches[APP_COUNT], ui_match_count, ui_choice;
+int ui_power_request, ui_hot_icon=UI_NONE;
 char ui_filter[48];
 int calendar_month, calendar_year, file_offset;
 uint32_t probe_ip;
@@ -92,7 +95,27 @@ void ui_open_menu(int menu) {
     ui_menu=menu;
     ui_filter[0]=0;
     filter_apps();
+    if (menu==MENU_SYSTEM) ui_choice=UI_APPS;
+    if (menu==MENU_RESTART || menu==MENU_SHUTDOWN) ui_choice=UI_CANCEL;
     gui_needs_redraw=1;
+}
+
+void ui_system_select(int action) {
+    if (action==UI_MENU_PANEL) return;
+    if (ui_menu==MENU_RESTART || ui_menu==MENU_SHUTDOWN) {
+        if (action==UI_CONFIRM) ui_power_request=ui_menu;
+        ui_open_menu(MENU_CLOSED);
+        return;
+    }
+    if (ui_menu!=MENU_SYSTEM) return;
+    if (action==UI_APPS) ui_open_menu(MENU_APPS);
+    else if (action==UI_RESTART) ui_open_menu(MENU_RESTART);
+    else if (action==UI_SHUTDOWN) ui_open_menu(MENU_SHUTDOWN);
+    else {
+        ui_open_menu(MENU_CLOSED);
+        if (action==UI_SETTINGS) desktop_select(WIN_TYPE_SETTINGS);
+        if (action==UI_MONITOR) desktop_select(WIN_TYPE_MONITOR);
+    }
 }
 
 int calc_value, calc_error;
@@ -156,6 +179,53 @@ static void change_month(int delta) {
 
 enum { UART = 0x2f8 };
 static int uart_present;
+
+/* Only touch COM2 on live systems explicitly provisioned with the web bridge. */
+static int web_channel_configured(void) {
+#ifdef __x86_64__
+    unsigned features;
+    __asm__ volatile("cpuid" : "=c"(features) : "a"(1) : "rbx", "rdx");
+    if (!(features & (1U<<31))) return 0;
+    extern void outw(uint16_t port, uint16_t value);
+    outw(0x510,0);
+    for (const char* s="QEMU"; *s; s++) if (inb(0x511)!=*s) return 0;
+    outw(0x510,0x19); /* fw_cfg file directory, big-endian count. */
+    uint32_t count=0;
+    for (int i=0;i<4;i++) count=(count<<8)|inb(0x511);
+    for (uint32_t i=0;i<count && i<256;i++) {
+        char entry[65];
+        for (int j=0;j<64;j++) entry[j]=inb(0x511);
+        entry[64]=0;
+        if (!strcmp(entry+8,"opt/atak/web")) return 1;
+    }
+#endif
+    return 0;
+}
+
+static void close_tab(void) {
+    memset(&browser,0,sizeof(browser));
+    current_tab=0;
+}
+
+static void show_guide(void) {
+    strcpy(browser.title,"Atak Search   /   Çevrimdışı rehber");
+    web_render_html(&browser,
+        "<h1>Gezinme</h1>"
+        "<li>Ctrl+L   Adres yaz veya ara</li>"
+        "<li>Tab ve Enter   Bağlantı seç ve aç</li>"
+        "<li>Esc   Önceki sayfaya dön</li>"
+        "<h2>Sekmeler ve dosyalar</h2>"
+        "<li>Ctrl+1 / 2 / 3   Normal sekmeler</li>"
+        "<li>Ctrl+4   Gizli sekme</li>"
+        "<li>Ctrl+W   Sekmeyi temizle</li>"
+        "<li>Ctrl+D   Favorilere ekle veya çıkar</li>"
+        "<li>Ctrl+S   Metni indir</li>"
+        "<blockquote>Gizli sekmede indirilen dosyalar diskte kalır.</blockquote>"
+        "<h2>Yerel HTML önizlemesi</h2>"
+        "<p>Atak Not içinde Ctrl+P ile metni görüntüle.</p>"
+        "<a href='https://example.com/'>İnternet bağlantısını dene</a>");
+}
+
 static void web_error(const char* message) {
     browser.loading=browser.count=browser.offset=0;
     strcpy(browser.title,message);
@@ -250,9 +320,25 @@ static void navigate(const char* address, int remember) {
     browser.replace=browser.loading=1;
     browser.started=timer_ticks;
     strcpy(browser.title,"Bağlanıyor...");
-    if (!uart_present) { web_error("Atak Search için Atak OS A2.cmd ile başlatın."); return; }
-    const char* p=browser.address;
-    for (int c=current_tab==TAB_COUNT-1?'I':'Q';; c=*p ? *p++ : '\n') {
+    if (!strcmp(browser.address,"atak://help")) { show_guide(); return; }
+    if (!strcmp(browser.address,"atak://note")) {
+        char note[sizeof(user_atakpad_state.content)+1];
+        memcpy(note,user_atakpad_state.content,sizeof(note)-1);
+        note[sizeof(note)-1]=0;
+        strcpy(browser.title,"Atak Not   /   Yerel HTML önizlemesi");
+        web_render_html(&browser,note);
+        if (!browser.count) web_error("Atak Not içinde görüntülenecek metin yok.");
+        return;
+    }
+    if (!strncmp(browser.address,"atak:",5)) { web_error("Bu yerel sayfa bulunamadı."); return; }
+    if (!uart_present) { web_error(LIVE_BOOT ? "UEFI sürümünde web köprüsü kapalı." : "Atak Search için Atak OS A2.cmd ile başlatın."); return; }
+    char request[248];
+    strcpy(request,LIVE_BOOT ? "@A3:" : "");
+    int start=strlen(request);
+    request[start++]=current_tab==TAB_COUNT-1?'I':'Q';
+    strcpy(request+start,browser.address);
+    for (const char* p=request;;p++) {
+        int c=*p ? *p : '\n';
         int limit=10000;
         while (!(inb(UART+5)&32) && --limit) {}
         if (!limit) { web_error("Bağlantı kurulamadı."); return; }
@@ -275,9 +361,21 @@ static void web_back(void) {
     else web_home();
 }
 
-static void scroll_web(int delta) {
+static int browser_page_rows(void) {
+    extern window_t windows[];
+    extern int window_count;
+    for (int i=0;i<window_count;i++) {
+        if (windows[i].type!=WIN_TYPE_PUSULA) continue;
+        int h;
+        vbe_get_window_client_rect(&windows[i],0,0,0,&h);
+        return web_page_rows(h);
+    }
+    return 1;
+}
+
+static void scroll_web(int delta,int rows) {
     int next=browser.offset+delta;
-    if (next>browser.count-WEB_PAGE) next=browser.count-WEB_PAGE;
+    if (next>browser.count-rows) next=browser.count-rows;
     browser.offset=next<0 ? 0 : next;
     browser.selected=browser.offset;
 }
@@ -296,6 +394,7 @@ static void receive(char* line) {
         if (*url) *url++=0;
         web_row_t* row=&browser.rows[browser.count];
         if (strlen(url)>=sizeof(row->url) || strlen(label)>=sizeof(row->label)) return;
+        row->kind=WEB_TEXT;
         strcpy(row->label,label);
         strcpy(row->url,*line=='L' ? url : "");
         browser.count++;
@@ -333,8 +432,14 @@ void desktop_init(void) {
     load_list(&favorites,FAVORITES);
     load_list(&recent,RECENT);
     change_month(0);
-    ui_notify("Atak OS A2 oturumu açıldı");
-    notice_tick=timer_ticks-500;
+    if (LIVE_BOOT) {
+        ui_notify(storage_get_backend()==STORAGE_BACKEND_NVME ?
+                  "AtakFS v1 / NVMe" : "RAM oturumu · Dosyalar geçicidir");
+        if (!web_channel_configured()) return;
+    } else {
+        ui_notify("Atak OS A2 oturumu açıldı");
+        notice_tick=timer_ticks-500;
+    }
     uart_present=inb(UART+5)!=255;
     if (!uart_present) return;
     outb(UART+1,0);
@@ -351,6 +456,8 @@ static void scroll_files(int delta);
 void desktop_poll(void) {
     static char line[448];
     static unsigned used;
+    int wheel=mouse_poll();
+    if (wheel) keyboard_dispatch(wheel<0 ? 72 : 80,0,0);
     keyboard_poll();
     if (kit.timer && (int32_t)(timer_ticks-kit.deadline)>=0) {
         kit.timer=0;
@@ -359,7 +466,7 @@ void desktop_poll(void) {
     if (file_offset) scroll_files(0);
     if (!uart_present || (editor_running && (editor_input_key || editor_special_key))) return;
     if (browser.loading && timer_ticks-browser.started>2400)
-        web_error("Zaman aşımı. Atak OS A2.cmd bağlantısını kontrol edin.");
+        web_error("Zaman aşımı. Web bağlantısını kontrol edin.");
     /* Let QEMU refill the small UART FIFO without sleeping for a timer tick
        between bursts. Limit work per frame and preserve individual key events. */
     unsigned idle=0, keys=0;
@@ -378,10 +485,10 @@ void desktop_poll(void) {
         used=0;
         if (!len || len>=sizeof(line)) continue;
         line[len]=0;
-        if (*line=='M' && len==10) {
+        if (!LIVE_BOOT && *line=='M' && len==10) {
             mouse_absolute(number(line+2,4,10),number(line+6,4,10),line[1]-'0');
             break; /* Present button transitions in separate frames. */
-        } else if (*line=='K' && len>=4 && len<=8) {
+        } else if (!LIVE_BOOT && *line=='K' && len>=4 && len<=8) {
             int code=number(line+1,2,16);
             if (code<0 || code>127) continue;
             for (unsigned j=4; j==4 || j<len; j++)
@@ -407,6 +514,15 @@ static void probe(void) {
 
 int desktop_key(int code,int ctrl,char ch,int app) {
     gui_needs_redraw=1;
+    if (ui_menu==MENU_SYSTEM || ui_menu==MENU_RESTART || ui_menu==MENU_SHUTDOWN) {
+        int first=ui_menu==MENU_SYSTEM?UI_APPS:UI_CANCEL;
+        int last=ui_menu==MENU_SYSTEM?UI_SHUTDOWN:UI_CONFIRM;
+        if (code==1) ui_open_menu(MENU_CLOSED);
+        else if (code==28) ui_system_select(ui_choice);
+        else if (code==72 || code==75) ui_choice=ui_choice==first?last:ui_choice-1;
+        else if (code==80 || code==77 || code==15) ui_choice=ui_choice==last?first:ui_choice+1;
+        return 1;
+    }
     if (ctrl && code==36) {
         if (ui_menu==MENU_TOOLS) ui_open_menu(0);
         else tool_open(TOOL_ASSISTANT);
@@ -439,20 +555,27 @@ int desktop_key(int code,int ctrl,char ch,int app) {
                 filter_apps();
             }
         }
+    } else if (app==WIN_TYPE_ATAKPAD && ctrl && code==25) {
+        if (browser.loading) { ui_notify("Sayfanın yüklenmesini bekleyin"); return 1; }
+        navigate("atak://note",0);
+        desktop_select(WIN_TYPE_PUSULA);
     } else if (app==WIN_TYPE_PUSULA) {
         if (browser.loading) return 1;
-        if (ctrl && code==19) navigate(browser.address,0);
+        int rows=browser_page_rows();
+        if (ctrl && code>=2 && code<2+TAB_COUNT) current_tab=code-2;
+        else if (ctrl && code==17) close_tab();
+        else if (ctrl && code==19) navigate(browser.address,0);
         else if (ctrl && code==31) save_page();
         else if (ctrl && code==32 && current_tab!=TAB_COUNT-1) update_list(&favorites,FAVORITES,browser.address,1);
         else if (ctrl && code==15) current_tab=(current_tab+1)%TAB_COUNT;
         else if (code==1) web_back();
-        else if (code==73 || code==72) scroll_web(code==73 ? -WEB_PAGE : -1);
-        else if (code==81 || code==80) scroll_web(code==81 ? WEB_PAGE : 1);
+        else if (code==73 || code==72) scroll_web(code==73 ? -rows : -1,rows);
+        else if (code==81 || code==80) scroll_web(code==81 ? rows : 1,rows);
         else if (code==15 && browser.count) {
             for (int i=1;i<=browser.count;i++) {
                 int n=(browser.selected+i)%browser.count;
                 if (!browser.rows[n].url[0]) continue;
-                browser.offset=n/WEB_PAGE*WEB_PAGE;
+                browser.offset=n/rows*rows;
                 browser.selected=n;
                 browser.replace=1;
                 break;
@@ -497,12 +620,10 @@ void desktop_click(window_t* win,int mx,int my) {
             int step=(w-152)/TAB_COUNT;
             if (x<step*TAB_COUNT) current_tab=x/step;
             else if (x<w-82) save_page();
-            else {
-                memset(&browser,0,sizeof(browser));
-                current_tab=0;
-            }
+            else close_tab();
             return;
         }
+        int rows=web_page_rows(h);
         y-=42;
         h-=42;
         if (y<56) {
@@ -518,19 +639,19 @@ void desktop_click(window_t* win,int mx,int my) {
             else if (x>w-84) navigate(browser.address,1);
             else { browser.replace=1; browser.selected=-1; }
         } else if (y>=h-54) {
-            if (x<120) scroll_web(-WEB_PAGE);
-            if (x>w-120) scroll_web(WEB_PAGE);
+            if (x<120) scroll_web(-rows,rows);
+            if (x>w-120) scroll_web(rows,rows);
         }
         else if (!browser.title[0]) {
             if (y>=188 && y<242) {
-                const char* quick[]={"https://tr.wikipedia.org/","https://example.com/","https://www.kernel.org/"};
+                const char* quick[]={"https://tr.wikipedia.org/","https://example.com/","atak://help"};
                 navigate(quick[x*3/w],1);
             } else if (current_tab!=TAB_COUNT-1 && y>=310 && y<460) {
                 web_list_t* list=x<w/2?&recent:&favorites;
                 int idx=(y-310)/30;
                 if (idx<list->count) navigate(list->items[idx],1);
             }
-        } else if (y>=106 && y<106+WEB_PAGE*26) {
+        } else if (y>=106 && y<106+rows*26) {
             int idx=browser.offset+(y-106)/26;
             if (idx<browser.count && browser.rows[idx].url[0]) navigate(browser.rows[idx].url,1);
         }

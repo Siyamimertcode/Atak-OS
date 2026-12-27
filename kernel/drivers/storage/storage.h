@@ -6,7 +6,9 @@
 typedef enum {
     STORAGE_BACKEND_NONE = 0,
     STORAGE_BACKEND_ATA_PIO,
-    STORAGE_BACKEND_AHCI
+    STORAGE_BACKEND_AHCI,
+    STORAGE_BACKEND_LIVE,
+    STORAGE_BACKEND_NVME
 } storage_backend_t;
 
 typedef enum {

@@ -92,6 +92,8 @@ X86_64_IMAGE = $(X86_64_OBJ_DIR)/atak-a2-x86_64.img
 
 all: all-i386 export-i386-artifacts
 
+include boot/efi/targets.mk
+
 all-i386: pre-build $(I386_IMAGE)
 
 all-x86_64: pre-build $(X86_64_IMAGE)
@@ -122,6 +124,7 @@ $(I386_STAGE2_BIN): $(BOOT_DIR)/stage2.asm $(I386_KERNEL_BIN)
 	$(eval KERNEL_SECS := $(shell echo $$(( ($$(wc -c < $(I386_KERNEL_BIN)) + 511) / 512 ))))
 	$(AS) -DKERNEL_SECTORS=$(KERNEL_SECS) -f bin $< -o $@
 
+$(I386_OBJ_DIR)/apps/web_html.o $(X86_64_OBJ_DIR)/apps/web_html.o: kernel/apps/desktop.h kernel/drivers/display/desktop_layout.h
 $(I386_OBJ_DIR)/apps/desktop.o $(X86_64_OBJ_DIR)/apps/desktop.o: kernel/apps/toolkit.inc kernel/apps/desktop.h kernel/drivers/display/desktop_layout.h
 $(I386_OBJ_DIR)/drivers/display/vbe.o $(X86_64_OBJ_DIR)/drivers/display/vbe.o: kernel/drivers/display/tools.inc $(UI_ASSETS) kernel/drivers/display/shell.inc kernel/apps/desktop.h kernel/drivers/display/desktop_layout.h
 $(I386_OBJ_DIR)/drivers/display/vbe.o $(X86_64_OBJ_DIR)/drivers/display/vbe.o: COMMON_CFLAGS += -I$(OBJ_DIR)

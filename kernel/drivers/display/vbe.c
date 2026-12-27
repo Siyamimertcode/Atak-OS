@@ -15,6 +15,8 @@ extern volatile uint32_t timer_ticks;
 #include "ui_assets.h"
 #include "net.h"
 #include "storage.h"
+#include "live.h"
+#include "display_driver.h"
 #include "io.h"
 #include "mouse.h"
 extern disk_fs_node_t dir_cache[MAX_FILES];
@@ -353,6 +355,17 @@ uint16_t snake_icon_bitmap[16] = {
 
 void* vbe_get_backbuffer() { return backbuffer; }
 
+static void present_pixels(uint8_t* dst, uint8_t* src, uint32_t bytes) {
+    if (LIVE_BOOT && LIVE_INFO->rgb) {
+        for (uint32_t i = 0; i < bytes; i += 4) {
+            dst[i] = src[i+2];
+            dst[i+1] = src[i+1];
+            dst[i+2] = src[i];
+            dst[i+3] = 0;
+        }
+    } else vbe_memcpy_fast(dst, src, bytes);
+}
+
 void vbe_update() {
     uint8_t* frontbuffer = vbe_frontbuffer();
 
@@ -360,21 +373,28 @@ void vbe_update() {
     uint32_t bpp_bytes = mode_info->bpp / 8;
     uint32_t row_size = mode_info->width * bpp_bytes;
     if (mode_info->pitch == row_size) {
-        vbe_memcpy_fast(frontbuffer, backbuffer, mode_info->width * mode_info->height * bpp_bytes);
+        present_pixels(frontbuffer, backbuffer, mode_info->width * mode_info->height * bpp_bytes);
     } else {
         for(uint32_t y = 0; y < mode_info->height; y++) {
-            vbe_memcpy_fast(frontbuffer + y * mode_info->pitch, backbuffer + y * row_size, row_size);
+            present_pixels(frontbuffer + y * mode_info->pitch, backbuffer + y * row_size, row_size);
         }
     }
 }
 
 void wait_vsync() {
-    while (inb(0x3DA) & 8);
-    while (!(inb(0x3DA) & 8));
+    if (LIVE_BOOT) return;
+    for (unsigned i = 0; i < 65536 && (inb(0x3DA) & 8); i++) {}
+    for (unsigned i = 0; i < 65536 && !(inb(0x3DA) & 8); i++) {}
 }
 
 void init_vbe() {
     size_t framebuffer_size;
+    if (LIVE_BOOT) {
+        backbuffer = (uint8_t*)LIVE_INFO->surfaces;
+        wallpaper_buffer = backbuffer + LIVE_SURFACE_SIZE;
+        window_buffer = wallpaper_buffer + LIVE_SURFACE_SIZE;
+        composition_buffer = window_buffer + LIVE_SURFACE_SIZE;
+    }
 
     framebuffer = 0;
     serial_write("[vbe] mode w=");
@@ -388,29 +408,20 @@ void init_vbe() {
     serial_write(" fb=");
     serial_write_hex32(mode_info->framebuffer);
     serial_write_char('\n');
-    if (mode_info->framebuffer && mode_info->width != 0 && mode_info->height != 0 && mode_info->pitch != 0) {
+    uintptr_t base = LIVE_BOOT ? LIVE_INFO->framebuffer : mode_info->framebuffer;
+    if (base && mode_info->width != 0 && mode_info->height != 0 && mode_info->pitch != 0) {
         framebuffer_size = (size_t)mode_info->pitch * (size_t)mode_info->height;
 #ifdef __x86_64__
         if (framebuffer_size < 8U*1024*1024) framebuffer_size = 8U*1024*1024;
 #endif
-        framebuffer = (uint8_t*)paging_map_physical((uintptr_t)mode_info->framebuffer, framebuffer_size,
+        framebuffer = (uint8_t*)paging_map_physical(base, framebuffer_size,
                                                     PAGING_FLAG_WRITE | PAGING_FLAG_CACHE_DISABLE);
     }
+    display_driver_init(base,LIVE_BOOT,LIVE_BOOT && LIVE_INFO->rgb);
     current_target = backbuffer;
     current_target_width = mode_info->width;
     vbe_draw_wallpaper();
     vbe_update();
-}
-
-/* QEMU standard VGA exposes the Bochs DISPI register pair. */
-static uint16_t dispi_read(uint16_t reg) {
-    outw(0x1ce,reg);
-    return inw(0x1cf);
-}
-
-static void dispi_write(uint16_t reg,uint16_t value) {
-    outw(0x1ce,reg);
-    outw(0x1cf,value);
 }
 
 const char* const mode_names[DISPLAY_MODES]={"1024 x 768","1280 x 1024","1600 x 900","1920 x 1080"};
@@ -422,24 +433,11 @@ static uint32_t preview_start;
 extern window_t windows[MAX_WINDOWS];
 extern int window_count;
 
-static void program_mode(int w,int h) {
-    dispi_write(4,0);
-    dispi_write(1,w);
-    dispi_write(2,h);
-    dispi_write(3,mode_info->bpp);
-    dispi_write(4,0x41);
-}
-
 static int set_mode(int index) {
     if (index<0 || index>=DISPLAY_MODES) return 0;
     int w=widths[index],h=heights[index];
     if (w==mode_info->width && h==mode_info->height) return 1;
-    if ((dispi_read(0)&0xfff0)!=0xb0c0 || (mode_info->bpp!=24 && mode_info->bpp!=32)) return 0;
-    program_mode(w,h);
-    if (dispi_read(1)!=w || dispi_read(2)!=h || dispi_read(3)!=mode_info->bpp) {
-        program_mode(mode_info->width,mode_info->height);
-        return 0;
-    }
+    if (!display_driver_mode(w,h,mode_info->bpp,mode_info->width,mode_info->height)) return 0;
     mode_info->width=w;
     mode_info->height=h;
     mode_info->pitch=w*(mode_info->bpp/8);
@@ -466,6 +464,8 @@ void display_save(void) {
 }
 
 void display_preferences_init(void) {
+    for (int i=0; i<DISPLAY_MODES; i++)
+        if (widths[i]==mode_info->width && heights[i]==mode_info->height) display_choice=i;
     char data[12]={0};
     if (fs_read_file("/system/display.cfg",data,sizeof(data)) || (strlen(data)!=5 && strlen(data)!=9) ||
         data[0]!='A' || data[1]!='2') return;
@@ -935,12 +935,22 @@ void vbe_blit_window(window_t* win, uint8_t* win_buf, int is_focused) {
     vbe_draw_rounded_rect(x, y, w, 40, UI_RADIUS_LG, title, 255);
     vbe_fill_rect(x, y+18, w, 22, title);
     vbe_fill_rect(x, y+38, w, 1, is_focused ? UI_BORDER_STRONG : UI_BORDER_SOFT);
-    draw_label(x+16, y+15, win->title, UI_TEXT, w-96);
-    if (ui_resizable(win->type)) vbe_draw_rect(x+w-86,y+14,12,12,UI_TEXT_MUTED);
-    vbe_fill_rect(x+w-55, y+20, 12, 2, UI_TEXT_MUTED);
-    for (int i = 0; i < 11; ++i) {
-        vbe_fill_rect(x+w-25+i,y+14+i,2,2,UI_TEXT);
-        vbe_fill_rect(x+w-25+i,y+24-i,2,2,UI_TEXT);
+    draw_label(x+16,y+15,win->title,UI_TEXT,w-112);
+    const uint32_t colors[]={0xff6059,0xffbd35,0x28c840};
+    int hover=is_focused ? ui_window_action(win,get_mouse_x(),get_mouse_y()) : UI_NONE;
+    for (int i=0;i<UI_CONTROLS;i++) {
+        int cx=ui_control_x(x+w,i), cy=y+20;
+        int enabled=i!=UI_ZOOM || ui_resizable(win->type);
+        uint32_t ink=0x262633;
+        vbe_draw_rounded_rect(cx-8,cy-8,16,16,8,enabled?colors[i]:UI_TEXT_SUBTLE,enabled?255:105);
+        if (!enabled || hover!=i) continue;
+        if (i==UI_CLOSE) {
+            for (int j=-3;j<=3;j++) {
+                vbe_fill_rect(cx+j-1,cy+j-1,2,2,ink);
+                vbe_fill_rect(cx+j-1,cy-j-1,2,2,ink);
+            }
+        } else if (i==UI_MINIMIZE) vbe_fill_rect(cx-4,cy-1,8,2,ink);
+        else vbe_draw_rect(cx-4,cy-4,8,8,ink);
     }
 
     if (win_buf) {
@@ -985,7 +995,7 @@ void vbe_blit_rect(int x, int y, int w, int h, uint8_t* src_buf, uint32_t src_st
         uint32_t draw_w = (x + w > (int)mode_info->width) ? (mode_info->width - x) : w;
         uint8_t* dest = frontbuffer + ((y + i) * mode_info->pitch + x * bpp);
         uint8_t* src  = src_buf + ((y + i) * src_stride + x) * bpp;
-        vbe_memcpy_fast(dest, src, draw_w * bpp);
+        present_pixels(dest, src, draw_w * bpp);
     }
 }
 
@@ -1217,8 +1227,9 @@ void vbe_draw_vector_terminal(int x, int y) {
 
 void vbe_draw_icon(int x, int y, int type, const char* label, int selected) {
     if (selected) {
-        vbe_draw_rounded_rect(x - 12, y - 10, 60, 70, UI_RADIUS_MD, UI_SURFACE_2, 220);
-        vbe_draw_rounded_rect(x - 12, y - 10, 60, 70, UI_RADIUS_MD, UI_ACCENT, 160);
+        vbe_draw_rounded_rect(x-42,y-12,120,92,18,0xb8e6ff,104);
+        vbe_draw_rounded_rect(x-41,y-11,118,90,17,0x155687,164);
+        y-=2;
     }
     
     if (type == 0) vbe_draw_vector_folder(x, y, selected);
@@ -1229,9 +1240,10 @@ void vbe_draw_icon(int x, int y, int type, const char* label, int selected) {
     else if (type == 4 || type == 5) draw_tile(type==4 ? WIN_TYPE_TERMINAL : WIN_TYPE_PUSULA,x-4,y-6,44);
     else vbe_draw_vector_file(x, y, selected);
 
+    if (selected) vbe_draw_rounded_rect(x-5,y-7,46,46,13,0xbcefff,52);
     int width = text_width(label);
-    if (width > 116) width = 116;
-    vbe_draw_rounded_rect(x+10-width/2,y+42,width+16,25,12,0x08162c,160);
+    if (width > 106) width = 106;
+    vbe_draw_rounded_rect(x+10-width/2,y+42,width+16,25,12,selected?0x0d456b:0x08162c,selected?240:160);
     draw_label(x+18-width/2, y+49, label, 0xf1f7ff, width);
 }
 #include "fs.h"
@@ -1361,24 +1373,20 @@ void vbe_draw_explorer_content(int x, int y, int w, int h, int current_dir) {
     }
 }
 void vbe_draw_desktop_icons(int desktop_dir) {
-    ui_rect_t cell = ui_desktop_cell(mode_info->height, 0);
-    vbe_draw_icon(cell.x+46, cell.y+14, 6, "Dosyalar", 0);
-    cell = ui_desktop_cell(mode_info->height, 1);
-    vbe_draw_icon(cell.x+46, cell.y+14, 3, "Yılan", 0);
-    cell = ui_desktop_cell(mode_info->height, 2);
-    vbe_draw_icon(cell.x+46,cell.y+14,4,app_names[WIN_TYPE_TERMINAL],0);
-    cell = ui_desktop_cell(mode_info->height, 3);
-    vbe_draw_icon(cell.x+46,cell.y+14,5,app_names[WIN_TYPE_PUSULA],0);
-    cell = ui_desktop_cell(mode_info->height, 4);
-    vbe_draw_icon(cell.x+46,cell.y+14,7,"Çöp Sepeti",0);
-    cell = ui_desktop_cell(mode_info->height, 5);
-    vbe_draw_icon(cell.x+46,cell.y+14,2,"Bilgisayarım",0);
+    const int types[]={6,3,4,5,7,2};
+    const char* labels[]={"Dosyalar","Yılan",app_names[WIN_TYPE_TERMINAL],
+                          app_names[WIN_TYPE_PUSULA],"Çöp Sepeti","Bilgisayarım"};
+    ui_rect_t cell;
+    for (int i=0;i<DESKTOP_SHORTCUTS;i++) {
+        cell=ui_desktop_cell(mode_info->height,i);
+        vbe_draw_icon(cell.x+46,cell.y+14,types[i],labels[i],ui_hot_icon==i);
+    }
     int index = DESKTOP_SHORTCUTS;
     for (int i = 0; i < MAX_FILES; i++) {
         if (!dir_cache[i].flags || dir_cache[i].parent_index != desktop_dir) continue;
         cell = ui_desktop_cell(mode_info->height, index++);
         vbe_draw_icon(cell.x+46, cell.y+14, dir_cache[i].flags == FS_NODE_DIR ? 0 : 1,
-                      dir_cache[i].name, 0);
+                      dir_cache[i].name, ui_hot_icon==index-1);
     }
 }
 
@@ -1438,6 +1446,7 @@ void vbe_draw_atakpad(int x, int y, int w, int h, const char* title, const char*
     int status=user_atakpad_state.save_state;
     vbe_draw_string(text_x+6,y+h-18,status==-2?"Dosya çok büyük veya okunamadı":
                     status<0?"Kaydedilemedi":status?"Kaydedildi":"Atak Not",status<0?UI_WARNING:UI_ACCENT_ALT);
+    if (text_w>=540) vbe_draw_string(text_x+text_w-330,y+h-18,"Ctrl+P   HTML önizle",UI_ACCENT_ALT);
     vbe_draw_string(text_x+text_w-142,y+h-18,"Ctrl+S   Kaydet",UI_TEXT_MUTED);
 }
 
@@ -1715,6 +1724,8 @@ void vbe_compose_scene(window_t* windows, int win_count, int active_win_idx, int
     int over_bar=ui_over_bar(mode_info->width,mode_info->height,mx,my);
     if (ui_classic) draw_taskbar(windows,win_count,active_win_idx,start_vis,over_bar?hover:UI_NONE);
     else draw_dock(windows,win_count,active_win_idx,over_bar?hover:UI_NONE);
+    if (start_vis==MENU_SYSTEM) draw_system_menu(hover);
+    if (start_vis==MENU_RESTART || start_vis==MENU_SHUTDOWN) draw_power_dialog(hover);
     if (start_vis==MENU_APPS) draw_launcher(over_bar?UI_NONE:hover);
     if (start_vis==MENU_CONTROL) draw_controls(over_bar?UI_NONE:hover);
     if (start_vis==MENU_TOOLS) draw_tools();

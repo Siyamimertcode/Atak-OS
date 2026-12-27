@@ -10,6 +10,9 @@
 #define X64_PAGING_FLAG_CACHE_DISABLE  0x010ULL
 
 int x64_paging_init(void);
+void* x64_snapshot_elf_root(void);
+void x64_free_elf_root(void* root);
+void x64_select_root(void* root);
 
 void* x64_alloc_physical_page(void);
 void free_x64_physical_page(void* page);

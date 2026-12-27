@@ -4,6 +4,7 @@
 #include "gdt.h"
 #include "interrupts.h"
 #include "x64_paging.h"
+#include "x64_serial.h"
 
 extern void x64_process_switch(uintptr_t* old_sp, uintptr_t new_sp);
 extern void x64_run_user_task(void);
@@ -26,7 +27,10 @@ void arch_init_interrupts(void) {
 }
 
 void arch_init_memory(void) {
-    (void)x64_paging_init();
+    if (x64_paging_init() != 0) {
+        x64_serial_write_line("[panic] cannot initialize page tables");
+        for (;;) __asm__ volatile("cli; hlt");
+    }
 }
 
 uintptr_t arch_read_fault_address(void) {

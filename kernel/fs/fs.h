@@ -35,7 +35,7 @@ int fs_delete_file(const char* name);
 int fs_move_file(const char* name, const char* target_dir);
 int fs_rename(const char* path, const char* new_name);
 void fs_list_dir();
-void fs_sync();
+int fs_sync(void);
 void get_current_dir_name(char* buf);
 void fs_get_current_path(char* buf, size_t max_len);
 int fs_find_node(const char* path);

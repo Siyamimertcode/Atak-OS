@@ -100,6 +100,9 @@ void x64_gdt_init(void) {
 
     x64_serial_write_line("[gdt64] lgdt");
     __asm__ volatile("lgdt %0" : : "m"(gdtr) : "memory");
+    // Firmware may have used a different CS. Interrupt return must use our GDT.
+    __asm__ volatile("pushq %0; leaq 1f(%%rip), %%rax; pushq %%rax; lretq; 1:"
+                     : : "i"(X64_GDT_KERNEL_CODE) : "rax", "memory");
     x64_serial_write_line("[gdt64] load data segments");
     __asm__ volatile(
         "mov %0, %%ax\n\t"

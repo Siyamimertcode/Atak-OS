@@ -93,7 +93,14 @@ static void draw_dock(window_t* list,int count,int active,int hover) {
     }
     vbe_fill_rect_alpha(0,0,w,40,TONE(0x07162d,0xe8f4ff),ui_opaque?255:210);
     vbe_fill_rect_alpha(0,39,w,1,0xffffff,50);
+    if (hover==UI_STATUS || ui_menu==MENU_SYSTEM)
+        vbe_draw_rounded_rect(8,3,176,34,11,UI_ACCENT,ui_menu==MENU_SYSTEM?70:42);
     draw_logo(15,4,32);
+    for (int j=0;j<5;j++) {
+        int dy=ui_menu==MENU_SYSTEM?4-j:j;
+        vbe_fill_rect(166+j,17+dy,2,2,UI_TEXT_MUTED);
+        vbe_fill_rect(174-j,17+dy,2,2,UI_TEXT_MUTED);
+    }
     draw_mask(57,3,ui_brand,204,32,UI_TEXT);
     if (w>850) {
         vbe_fill_rect(188,12,1,16,UI_BORDER_STRONG);
@@ -124,6 +131,67 @@ static void draw_dock(window_t* list,int count,int active,int hover) {
     for (int i=0;i<2;i++) {
         vbe_draw_rounded_rect(net.x+36,12+10*i,23,6,3,UI_TEXT,255);
         vbe_draw_rounded_rect(net.x+38+13*i,13+10*i,5,4,2,UI_SURFACE_0,255);
+    }
+}
+
+static void draw_power_mark(int cx,int cy,int restart,uint32_t color) {
+    for (int y=-9;y<=9;y++) for (int x=-9;x<=9;x++) {
+        int d=x*x+y*y;
+        if (d<49 || d>81) continue;
+        if (restart ? (x>2 && y<0) : (x>=-3 && x<=3 && y<0)) continue;
+        vbe_put_pixel(cx+x,cy+y,color);
+    }
+    if (restart) {
+        for (int i=0;i<5;i++) vbe_fill_rect(cx+i,cy-12+i,1,9-2*i,color);
+    } else vbe_fill_rect(cx-1,cy-10,3,11,color);
+}
+
+static void draw_system_menu(int hover) {
+    int h=mode_info->height;
+    ui_rect_t p=ui_system_bounds(h);
+    glass(p,20);
+    draw_logo(p.x+18,p.y+12,44);
+    vbe_draw_string(p.x+74,p.y+17,"Atak OS A2",UI_TEXT);
+    vbe_draw_string(p.x+74,p.y+38,"Atak Kernel",UI_TEXT_MUTED);
+    ui_draw_chip(p.x+222,p.y+18,86,28,UI_SURFACE_2,UI_ACCENT_ALT,"Sistem");
+    const char* labels[]={"Uygulamalar","Sistem Ayarları","Sistem İzleyici","Yeniden Başlat","Bilgisayarı Kapat"};
+    int focus=hover>=UI_APPS && hover<=UI_SHUTDOWN ? hover : ui_choice;
+    for (int i=UI_APPS;i<=UI_SHUTDOWN;i++) {
+        ui_rect_t r=ui_system_item(h,i);
+        if (i==UI_APPS || i==UI_RESTART)
+            vbe_fill_rect_alpha(r.x+10,r.y-7,r.w-20,1,UI_BORDER_STRONG,190);
+        uint32_t color=i==UI_SHUTDOWN?UI_DANGER:UI_TEXT;
+        if (i==focus) vbe_draw_rounded_rect(r.x,r.y,r.w,r.h,12,i==UI_SHUTDOWN?UI_DANGER:UI_ACCENT,i==UI_SHUTDOWN?34:46);
+        if (i==UI_APPS) {
+            for (int n=0;n<4;n++) vbe_draw_rounded_rect(r.x+17+11*(n%2),r.y+12+11*(n/2),9,9,3,UI_ACCENT_ALT,255);
+        } else if (i<UI_RESTART) draw_tile(i==UI_SETTINGS?WIN_TYPE_SETTINGS:WIN_TYPE_MONITOR,r.x+13,r.y+8,28);
+        else draw_power_mark(r.x+27,r.y+22,i==UI_RESTART,i==UI_RESTART?UI_ACCENT_ALT:UI_DANGER);
+        vbe_draw_string(r.x+56,r.y+16,labels[i-UI_APPS],color);
+        if (i==UI_APPS) vbe_draw_string(r.x+214,r.y+16,"Ctrl+Space",UI_TEXT_MUTED);
+        else if (i==focus) vbe_draw_string(r.x+r.w-26,r.y+16,">",color);
+    }
+}
+
+static void draw_power_dialog(int hover) {
+    int w=mode_info->width,h=mode_info->height;
+    int restart=ui_menu==MENU_RESTART;
+    uint32_t color=restart?UI_ACCENT_ALT:UI_DANGER;
+    ui_rect_t p=ui_power_bounds(w,h);
+    vbe_fill_rect_alpha(0,0,w,h,0x020b18,126);
+    glass(p,22);
+    vbe_draw_rounded_rect(p.x+22,p.y+20,42,42,16,color,42);
+    draw_power_mark(p.x+43,p.y+41,restart,color);
+    vbe_draw_string(p.x+78,p.y+35,restart?"Yeniden başlatılsın mı?":"Bilgisayar kapatılsın mı?",UI_TEXT);
+    vbe_draw_string(p.x+24,p.y+79,"Kaydedilmemiş değişiklikler kaybolacak.",UI_TEXT);
+    vbe_draw_string(p.x+24,p.y+103,"RAM oturumundaki dosyalar silinecek.",UI_TEXT_MUTED);
+    for (int i=UI_CANCEL;i<=UI_CONFIRM;i++) {
+        ui_rect_t b=ui_power_button(w,h,i);
+        int focused=i==ui_choice;
+        if (focused) vbe_draw_rounded_rect(b.x-3,b.y-3,b.w+6,b.h+6,15,UI_ACCENT_ALT,225);
+        ui_draw_chip(b.x,b.y,b.w,b.h,i==UI_CANCEL?UI_SURFACE_2:color,
+                     i==UI_CANCEL?UI_TEXT:ui_light?0xffffff:UI_TEXT_DARK,
+                     i==UI_CANCEL?"Vazgeç":restart?"Yeniden Başlat":"Kapat");
+        if (i==hover) vbe_draw_rounded_rect(b.x,b.y,b.w,b.h,12,0xffffff,35);
     }
 }
 
@@ -177,10 +245,11 @@ static void draw_browser(int x,int y,int w,int h) {
                      UI_TEXT,i==3 || !tabs[i].title[0]?names[i]:tabs[i].title);
     }
     ui_draw_chip(x+w-148,y+6,62,34,UI_SURFACE_2,UI_TEXT,"İndir");
-    ui_draw_chip(x+w-80,y+6,74,34,UI_SURFACE_2,UI_TEXT,"Kapat");
+    ui_draw_chip(x+w-80,y+6,74,34,UI_SURFACE_2,UI_TEXT,"Temizle");
+    int rows=web_page_rows(h);
     y+=42; h-=42;
-    ui_draw_chip(x+6,y+10,32,36,UI_SURFACE_2,UI_TEXT,"<");
-    ui_draw_chip(x+42,y+10,32,36,UI_SURFACE_2,UI_TEXT,">");
+    ui_draw_chip(x+6,y+10,32,36,UI_SURFACE_2,browser.position?UI_TEXT:UI_TEXT_SUBTLE,"<");
+    ui_draw_chip(x+42,y+10,32,36,UI_SURFACE_2,browser.position<browser.history_count?UI_TEXT:UI_TEXT_SUBTLE,">");
     ui_draw_chip(x+78,y+10,64,36,UI_SURFACE_2,UI_TEXT,"Ana");
     ui_draw_panel_flat(x+148,y+10,w-300,36,16,UI_SURFACE_0,255,UI_ACCENT,255);
     ui_draw_chip(x+w-146,y+10,62,36,UI_SURFACE_2,UI_TEXT,"Yenile");
@@ -198,7 +267,7 @@ static void draw_browser(int x,int y,int w,int h) {
         draw_tile(WIN_TYPE_PUSULA,x+30,y+90,52);
         draw_mask(x+100,y+85,ui_pusula,204,32,UI_TEXT);
         vbe_draw_string(x+100,y+127,"Türkçe Vikipedi, yerel dizin ve geçmişte ara.",UI_TEXT_MUTED);
-        const char* quick[]={"Vikipedi","Example Domain","Linux Kernel"};
+        const char* quick[]={"Vikipedi","Bağlantı testi","Atak rehberi"};
         for (int i=0;i<3;i++)
             ui_draw_chip(x+10+i*w/3,y+188,w/3-20,54,UI_SURFACE_2,UI_ACCENT_ALT,quick[i]);
         if (current_tab==TAB_COUNT-1) {
@@ -211,21 +280,32 @@ static void draw_browser(int x,int y,int w,int h) {
                 if (i<favorites.count) draw_label(x+w/2+24,y+318+i*30,favorites.items[i],UI_ACCENT_ALT,w/2-44);
             }
         }
-        draw_label(x+24,y+h-32,"Ctrl+L   Adres     Ctrl+Tab   Sekme     Ctrl+S   Metni indir",UI_TEXT_SUBTLE,w-48);
+        draw_label(x+24,y+h-32,"Ctrl+L   Adres     Ctrl+1-4   Sekme     Ctrl+W   Temizle",UI_TEXT_SUBTLE,w-48);
         return;
     }
     draw_label(x+20,y+73,browser.title,UI_ACCENT_ALT,w-48);
-    for (int i=0;i<WEB_PAGE && i+browser.offset<browser.count;i++) {
+    for (int i=0;i<rows && i+browser.offset<browser.count;i++) {
         int n=browser.offset+i;
         web_row_t* row=&browser.rows[n];
         int top=y+106+i*26;
         if (*row->url && browser.selected==n)
             vbe_draw_rounded_rect(x+10,top,w-20,26,9,UI_ACCENT_DEEP,255);
         if (*row->url) vbe_draw_string(x+18,top+7,">",UI_ACCENT_ALT);
-        draw_label(x+40,top+7,row->label,*row->url?UI_ACCENT_ALT:UI_TEXT,w-60);
+        uint32_t color=UI_TEXT;
+        if (*row->url) color=UI_ACCENT_ALT;
+        else if (row->kind==WEB_HEADING) {
+            vbe_fill_rect(x+20,top+5,4,18,UI_ACCENT_ALT);
+            color=UI_ACCENT_ALT;
+        } else if (row->kind==WEB_ITEM) {
+            vbe_draw_rounded_rect(x+21,top+11,6,6,3,UI_SUCCESS,255);
+        } else if (row->kind==WEB_QUOTE) {
+            vbe_fill_rect(x+21,top+3,2,21,UI_WARNING);
+            color=UI_TEXT_MUTED;
+        }
+        draw_label(x+40,top+7,row->label,color,w-60);
     }
     ui_draw_chip(x+14,y+h-48,100,36,UI_SURFACE_2,browser.offset?UI_TEXT:UI_TEXT_SUBTLE,"Önceki");
-    ui_draw_chip(x+w-114,y+h-48,100,36,UI_SURFACE_2,browser.offset+WEB_PAGE<browser.count?UI_TEXT:UI_TEXT_SUBTLE,"Sonraki");
+    ui_draw_chip(x+w-114,y+h-48,100,36,UI_SURFACE_2,browser.offset+rows<browser.count?UI_TEXT:UI_TEXT_SUBTLE,"Sonraki");
     if (browser.loading) vbe_draw_string(x+w/2-50,y+h-35,"Yükleniyor...",UI_ACCENT_ALT);
     else if (browser.count) {
         vbe_draw_int(x+w/2-40,y+h-35,browser.offset+1,UI_TEXT);

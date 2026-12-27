@@ -56,6 +56,9 @@ typedef struct {
 
 typedef struct {
     exec_image_t image;
+#ifdef __x86_64__
+    void* page_root;
+#endif
     exec_mapping_t mappings[EXEC_MAX_IMAGE_MAPPINGS];
     uint32_t mapping_count;
     int valid;
@@ -65,6 +68,7 @@ int exec_load_file(const char* path, exec_address_space_t* out_space);
 int exec_load_elf32_file(const char* path, exec_address_space_t* out_space);
 int exec_load_elf64_file(const char* path, exec_address_space_t* out_space);
 void exec_release_address_space(exec_address_space_t* space);
+void exec_deactivate_address_space(void);
 int exec_activate_address_space(const exec_address_space_t* space);
 int exec_query_image(const exec_address_space_t* space, exec_image_t* out_image);
 const char* exec_error_string(int status);

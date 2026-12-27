@@ -1,10 +1,12 @@
 # Create an entry point for this checkout without copying the guest disk.
 $ErrorActionPreference = 'Stop'
-$project = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$packaged = Test-Path -LiteralPath (Join-Path $PSScriptRoot 'firmware') -PathType Container
+$project = if ($packaged) { $PSScriptRoot } else { (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path }
 $python = (Get-Command pythonw.exe -CommandType Application | Select-Object -First 1).Source
-$viewer = Join-Path $project 'tools\view.pyw'
+$viewer = if ($packaged) { Join-Path $project 'launch_windows.pyw' } else { Join-Path $project 'tools\view.pyw' }
+$name = if ($packaged) { 'Atak OS A2 - UEFI Preview 4.lnk' } else { 'Atak OS A2.lnk' }
 $icon = Join-Path $project 'assets\atak-a2.ico'
-$path = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Atak OS A2.lnk'
+$path = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) $name
 if (!(Test-Path -LiteralPath $viewer) -or !(Test-Path -LiteralPath $icon)) {
     throw 'Atak OS A2 files are missing.'
 }

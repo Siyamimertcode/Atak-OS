@@ -344,6 +344,7 @@ setup_page_tables:
 
 [BITS 64]
 long_mode_entry:
+    mov dword [0x6000], 0
     mov ax, 0x10
     mov ds, ax
     mov es, ax

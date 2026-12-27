@@ -1,4 +1,7 @@
 #include "storage.h"
+#include "live.h"
+#include "nvme.h"
+#include "journal.h"
 #include "ahci.h"
 #include "ata.h"
 #include "fs.h"
@@ -349,6 +352,8 @@ const char* storage_backend_name(void) {
     switch (storage_backend) {
         case STORAGE_BACKEND_AHCI: return "AHCI SATA";
         case STORAGE_BACKEND_ATA_PIO: return "ATA PIO";
+        case STORAGE_BACKEND_LIVE: return "Atak RAM disk";
+        case STORAGE_BACKEND_NVME: return "AtakFS v1 NVMe";
         default: return "none";
     }
 }
@@ -376,6 +381,20 @@ int storage_get_partition_info(int index, storage_partition_info_t* out_info) {
 }
 
 void storage_init(void) {
+    if (LIVE_BOOT) {
+#ifdef __x86_64__
+        if (LIVE_INFO->persistent) {
+            if (!nvme_mount_atakfs()) {
+                storage_backend = STORAGE_BACKEND_NVME;
+                return;
+            }
+            serial_write_line("[nvme] no compatible volume, using volatile RAM");
+        }
+#endif
+        storage_backend = STORAGE_BACKEND_LIVE;
+        serial_write_line("[storage] UEFI RAM disk (volatile)");
+        return;
+    }
     serial_write_line("[storage] init");
 
 #if UINTPTR_MAX > 0xFFFFFFFFU
@@ -410,11 +429,28 @@ void storage_init(void) {
 
 int storage_read_sector(uint32_t lba, uint8_t* buffer) {
     if (!buffer) return -1;
+#ifdef __x86_64__
+    if (storage_backend == STORAGE_BACKEND_NVME &&
+        ((lba>=ATAK_DIR_LBA && lba<ATAK_LOG_END) || lba>=4096)) return nvme_read(lba,buffer);
+#endif
+    if (storage_backend == STORAGE_BACKEND_LIVE || storage_backend == STORAGE_BACKEND_NVME) {
+        if (lba >= LIVE_DISK_SIZE / 512) return -1;
+        memcpy(buffer, (const void*)(LIVE_DISK_BASE + 512UL * lba), 512);
+        return 0;
+    }
     return storage_backend_read_sector(storage_backend, storage_effective_volume_base() + lba, buffer);
 }
 
 int storage_write_sector(uint32_t lba, const uint8_t* buffer) {
     if (!buffer) return -1;
+#ifdef __x86_64__
+    if (storage_backend == STORAGE_BACKEND_NVME) return nvme_write(lba,buffer);
+#endif
+    if (storage_backend == STORAGE_BACKEND_LIVE) {
+        if (lba >= LIVE_DISK_SIZE / 512) return -1;
+        memcpy((void*)(LIVE_DISK_BASE + 512UL * lba), buffer, 512);
+        return 0;
+    }
     return storage_backend_write_sector(storage_backend, storage_effective_volume_base() + lba, buffer);
 }
 

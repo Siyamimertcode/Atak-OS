@@ -1,6 +1,7 @@
 #include "x64_paging.h"
 
 #include "x64_serial.h"
+#include "live.h"
 
 extern uint8_t __user_region_start[];
 extern uint8_t __user_region_end[];
@@ -53,7 +54,7 @@ typedef struct x64_heap_block {
 #define X64_PD_INDEX(addr)   (((uint64_t)(addr) >> 21) & 0x1FFULL)
 #define X64_PT_INDEX(addr)   (((uint64_t)(addr) >> 12) & 0x1FFULL)
 
-static uint64_t kernel_pml4[512] __attribute__((aligned(4096)));
+uint64_t kernel_pml4[512] __attribute__((aligned(4096)));
 static uint64_t identity_pdpt[512] __attribute__((aligned(4096)));
 static uint64_t identity_pds[X64_IDENTITY_PDPT_COUNT][512] __attribute__((aligned(4096)));
 static uint64_t low_identity_pt0[512] __attribute__((aligned(4096)));
@@ -82,6 +83,40 @@ static void x64_invalidate_page(void* addr) {
 static void x64_load_page_root(uint64_t* root) {
     uint64_t value = (uint64_t)(uintptr_t)root;
     __asm__ volatile("mov %0, %%cr3" : : "r"(value) : "memory");
+}
+
+// The first 2 MiB of the user window belongs to built-in tasks. ELF programs
+// receive private page tables for the remaining 6 MiB and no low user aliases.
+typedef struct {
+    uint64_t root[512], pdpt[512], directory[512];
+    uint64_t tables[X64_USER_WINDOW_PT_COUNT - 1][512];
+} elf_root_t;
+
+void* x64_snapshot_elf_root(void) {
+    elf_root_t* space = x64_alloc_physical_pages(sizeof(*space) / X64_PAGE_SIZE);
+    if (!space) return 0;
+    const uint64_t access = X64_PAGING_PRESENT | X64_PAGING_RW | X64_PAGING_USER;
+    for (unsigned i = 0; i < 512; i++) {
+        space->root[i] = kernel_pml4[i];
+        space->pdpt[i] = identity_pdpt[i] & ~X64_PAGING_USER;
+        space->directory[i] = identity_pds[1][i] & ~X64_PAGING_USER;
+    }
+    space->root[0] = (uintptr_t)space->pdpt | access;
+    space->pdpt[1] = (uintptr_t)space->directory | access;
+    for (unsigned i = 1; i < X64_USER_WINDOW_PT_COUNT; i++) {
+        for (unsigned j = 0; j < 512; j++)
+            space->tables[i - 1][j] = user_pts[i][j];
+        space->directory[i] = (uintptr_t)space->tables[i - 1] | access;
+    }
+    return space;
+}
+
+void x64_free_elf_root(void* root) {
+    if (root) free_x64_physical_pages(root, sizeof(elf_root_t) / X64_PAGE_SIZE);
+}
+
+void x64_select_root(void* root) {
+    x64_load_page_root(root ? root : kernel_pml4);
 }
 
 static uint64_t x64_allowed_pte_flags(uint64_t flags) {
@@ -352,9 +387,13 @@ int x64_paging_init(void) {
     x64_free_usable_ranges();
     x64_reserve_range(0, X64_RESERVED_PHYS_END);
     /* Four 8 MiB desktop surfaces, including the 1080p backbuffer. */
-    x64_reserve_range(0x800000ULL, 0x2800000ULL);
+    if (!LIVE_BOOT) x64_reserve_range(0x800000ULL, 0x2800000ULL);
+    // The userspace window replaces these identity mappings.
+    x64_reserve_range(X64_USER_WINDOW_BASE, X64_USER_WINDOW_BASE + X64_USER_WINDOW_SIZE);
 
     identity_limit = managed_phys_limit;
+    if (LIVE_BOOT && identity_limit < LIVE_DISK_BASE + LIVE_DISK_SIZE)
+        identity_limit = LIVE_DISK_BASE + LIVE_DISK_SIZE;
     if (identity_limit < X64_RESERVED_PHYS_END) identity_limit = X64_RESERVED_PHYS_END;
 
     x64_setup_identity_map(identity_limit);
@@ -440,13 +479,15 @@ void* x64_paging_map_physical(uint64_t phys_addr, size_t size, uint64_t flags) {
     int64_t start_slot;
     uint64_t allowed_flags;
 
-    if (size == 0 || phys_addr >= X64_MAX_MANAGED_PHYS_ADDR) return 0;
+    // MMIO BARs may live above the 32-bit RAM allocator's ceiling.
+    const uint64_t mmio_limit = 1ULL << 52;
+    if (!size || phys_addr >= mmio_limit || size > mmio_limit - phys_addr) return 0;
 
     aligned_phys = phys_addr & ~(X64_PAGE_SIZE - 1ULL);
     offset = phys_addr - aligned_phys;
     span = offset + (uint64_t)size;
     page_count = (span + X64_PAGE_SIZE - 1ULL) / X64_PAGE_SIZE;
-    if (page_count == 0 || aligned_phys + page_count * X64_PAGE_SIZE > X64_MAX_MANAGED_PHYS_ADDR) return 0;
+    if (!page_count || page_count > X64_VM_WINDOW_PAGE_COUNT) return 0;
 
     start_slot = x64_vm_reserve_slots(page_count);
     if (start_slot < 0) return 0;

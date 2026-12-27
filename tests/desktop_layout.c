@@ -2,6 +2,29 @@
 #include "desktop.h"
 
 static void test_layout(int w, int h) {
+    assert(web_page_rows(574)==14);
+    assert(web_page_rows(894)==26);
+    assert(web_page_rows(120)==1);
+    window_t win={.x=20,.y=45,.w=w-40,.type=WIN_TYPE_PUSULA};
+    assert(ui_window_action(&win,w-96,65)==UI_ZOOM);
+    assert(ui_window_action(&win,w-69,65)==UI_MINIMIZE);
+    assert(ui_window_action(&win,w-42,65)==UI_CLOSE);
+    assert(ui_window_action(&win,w-96,46)==UI_NONE);
+    assert(ui_window_action(&win,w-83,65)==UI_NONE);
+    assert(ui_window_action(&win,35,65)==UI_NONE);
+    if (!ui_classic) assert(ui_hit_test(w,h,0,146,20)==UI_STATUS);
+    ui_rect_t panel=ui_system_bounds(h);
+    assert(panel.y>=0 && panel.y+panel.h<=h-ui_bottom());
+    for (int i=UI_APPS;i<=UI_SHUTDOWN;i++) {
+        ui_rect_t r=ui_system_item(h,i);
+        assert(ui_hit_test(w,h,MENU_SYSTEM,r.x+4,r.y+14)==i);
+    }
+    for (int i=UI_CANCEL;i<=UI_CONFIRM;i++) {
+        ui_rect_t r=ui_power_button(w,h,i);
+        assert(ui_hit_test(w,h,MENU_RESTART,r.x+5,r.y+10)==i);
+        assert(ui_hit_test(w,h,MENU_SHUTDOWN,r.x+5,r.y+10)==i);
+    }
+    assert(ui_hit_test(w,h,MENU_SHUTDOWN,20,15)==UI_NONE);
     ui_rect_t menu = ui_menu_bounds(w,h);
     assert(menu.y>0 && menu.y+menu.h<h-ui_bottom());
     ui_open_menu(MENU_APPS);

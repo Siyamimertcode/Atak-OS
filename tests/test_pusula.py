@@ -1,4 +1,5 @@
 import socket
+import bridge
 import unittest
 from unittest.mock import patch
 
@@ -6,6 +7,18 @@ import pusula
 
 
 class ReaderTests(unittest.TestCase):
+    def test_uefi_discards_firmware_output(self):
+        sender, receiver = socket.socketpair()
+        with sender, receiver:
+            sender.sendall(b"I       Install boot files\r\nQunused\n@A3:Qexample.com\n@A3:Iprivate\n")
+            sender.shutdown(socket.SHUT_WR)
+            with patch("bridge.response", return_value=["E\n"]) as respond:
+                output = []
+                bridge.serve(receiver, output.append, prefix=b"@A3:")
+                self.assertEqual(output, [b"E\n", b"E\n"])
+                self.assertEqual([c.args[0] for c in respond.call_args_list], ["example.com", "private"])
+                self.assertIsNot(respond.call_args_list[0].args[1], respond.call_args_list[1].args[1])
+
     def test_text_and_links(self):
         html = ('<title>Test</title><p>Navigation</p><main><p>Merhaba '
                 '<script>bad()</script><a href="/next">Dünya</a></p>'

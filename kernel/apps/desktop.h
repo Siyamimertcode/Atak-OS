@@ -1,14 +1,21 @@
 #ifndef ATAK_DESKTOP_H
 #define ATAK_DESKTOP_H
 #include "desktop_layout.h"
-enum { WEB_ROWS = 96, WEB_PAGE = 13, TAB_COUNT = 4 };
-typedef struct { char label[184], url[240]; } web_row_t;
+enum { WEB_ROWS = 96, TAB_COUNT = 4 };
+static inline int web_page_rows(int client_height) {
+    /* Tabs, navigation and footer stay outside the reading area. */
+    int rows=(client_height-42-106-54)/26;
+    return rows<1 ? 1 : rows>WEB_ROWS ? WEB_ROWS : rows;
+}
+enum { WEB_TEXT, WEB_HEADING, WEB_ITEM, WEB_QUOTE };
+typedef struct { char label[184], url[240]; uint8_t kind; } web_row_t;
 typedef struct {
     char address[240], title[184], history[12][240];
     web_row_t rows[WEB_ROWS];
     int count, offset, loading, history_count, position, replace, selected;
     uint32_t started;
 } browser_t;
+void web_render_html(browser_t* page, const char* source);
 
 extern browser_t tabs[TAB_COUNT];
 extern int current_tab;

@@ -134,7 +134,7 @@ static int user_range_in_window(uintptr_t addr, size_t len, uintptr_t base, size
     return end <= window_end;
 }
 
-static int user_range_readable(const void* user_ptr, uint32_t len) {
+static int user_access(const void* user_ptr, uint32_t len, int write) {
     uintptr_t addr;
     uintptr_t code_base = (uintptr_t)__user_region_start;
     size_t code_size = (size_t)(__user_region_end - __user_region_start);
@@ -142,21 +142,29 @@ static int user_range_readable(const void* user_ptr, uint32_t len) {
     if (len == 0U) return 1;
     if (!user_ptr) return 0;
     addr = (uintptr_t)user_ptr;
+    process_t* current = process_current();
+    if (current && current->kind == PROCESS_KIND_USER) {
+        const exec_address_space_t* space = &current->user_space;
+        if (!space->valid) return 0;
+        for (uint32_t i = 0; i < space->mapping_count; i++) {
+            const exec_mapping_t* m = &space->mappings[i];
+            if (write && !(m->flags & PAGING_FLAG_WRITE)) continue;
+            if (user_range_in_window(addr, len, m->virt_base, m->page_count * 4096U))
+                return 1;
+        }
+        return 0;
+    }
     if (user_range_in_window(addr, (size_t)len, code_base, code_size)) return 1;
     if (user_range_in_window(addr, (size_t)len, USER_DATA_WINDOW_BASE, USER_DATA_WINDOW_SIZE)) return 1;
     return 0;
 }
 
-static int user_range_writable(const void* user_ptr, uint32_t len) {
-    uintptr_t addr;
-    uintptr_t code_base = (uintptr_t)__user_region_start;
-    size_t code_size = (size_t)(__user_region_end - __user_region_start);
+static int user_range_readable(const void* ptr, uint32_t len) {
+    return user_access(ptr, len, 0);
+}
 
-    if (len == 0U) return 1;
-    if (!user_ptr) return 0;
-    addr = (uintptr_t)user_ptr;
-    if (user_range_in_window(addr, (size_t)len, code_base, code_size)) return 1;
-    return user_range_in_window(addr, (size_t)len, USER_DATA_WINDOW_BASE, USER_DATA_WINDOW_SIZE);
+static int user_range_writable(const void* ptr, uint32_t len) {
+    return user_access(ptr, len, 1);
 }
 
 int copy_from_user(void* dst, const void* user_src, uint32_t len) {
@@ -741,6 +749,10 @@ void syscall_RTC_SAVE_TZ(arch_trap_frame_t *frame, arch_syscall_state_t *regs) {
 }
 
 void syscall_PRIV_CMD(arch_trap_frame_t *frame, arch_syscall_state_t *regs) {
+    if (process_current() && process_current()->kind == PROCESS_KIND_USER) {
+        syscall_set_result(frame, -1);
+        return;
+    }
     uintptr_t arg0 = (uintptr_t)regs->arg0;
     uintptr_t arg1 = (uintptr_t)regs->arg1;
 
@@ -1071,6 +1083,8 @@ void syscall_handler(arch_trap_frame_t* frame) {
         syscall_set_result(frame, 0);
     }
 
+    if (process_current() && process_current()->kind != PROCESS_KIND_USER)
+        exec_deactivate_address_space();
     if (user_kernel_return_mode == USER_KERNEL_RETURN_KERNEL) {
         process_t* current = process_current();
 

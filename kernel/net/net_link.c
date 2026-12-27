@@ -24,8 +24,9 @@ int rtl8139_init_device() {
     if (pci_decode_bar(&nic, 0, &io_bar) != 0 || !io_bar.is_io) return -1;
 
     command = pci_read16(nic.bus, nic.slot, nic.func, 0x04);
-    command |= 0x0005U;
-    command &= (uint16_t)~0x0400U;
+    /* The receive path polls the NIC. Do not unmask a shared PCI interrupt
+       without an IDT handler, even if this device's own IMR is clear. */
+    command |= 0x0405U; /* I/O, bus mastering, INTx disabled */
     pci_write16(nic.bus, nic.slot, nic.func, 0x04, command);
 
     net_state.present = 1;
@@ -33,11 +34,7 @@ int rtl8139_init_device() {
     net_state.pci_slot = nic.slot;
     net_state.pci_func = nic.func;
     net_state.io_base = (uint32_t)io_bar.base;
-    if (pci_enable_irq(&nic, &irq_route) == 0) {
-        net_state.irq_line = irq_route.irq_line;
-        net_state.irq_pin = irq_route.irq_pin;
-        net_state.irq_enabled = 1;
-    } else if (pci_decode_irq(&nic, &irq_route) == 0) {
+    if (pci_decode_irq(&nic, &irq_route) == 0) {
         net_state.irq_line = irq_route.routed ? irq_route.irq_line : 0xFFU;
         net_state.irq_pin = irq_route.irq_pin;
     }

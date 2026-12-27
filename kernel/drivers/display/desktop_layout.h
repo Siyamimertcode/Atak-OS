@@ -7,9 +7,12 @@ enum {
     APP_COUNT = WIN_TYPE_MONITOR + 1,
     DESKTOP_SHORTCUTS = 6, DESKTOP_CELL_W = 128, DESKTOP_CELL_H = 100,
     UI_NONE = -1, UI_START = APP_COUNT, UI_CLOCK, UI_NETWORK, UI_MENU_PANEL,
-    UI_SEARCH, UI_TOOLS, UI_CLASSIC, UI_GLASS, UI_STATUS
+    UI_SEARCH, UI_TOOLS, UI_CLASSIC, UI_GLASS, UI_STATUS,
+    UI_APPS, UI_SETTINGS, UI_MONITOR, UI_RESTART, UI_SHUTDOWN, UI_CANCEL, UI_CONFIRM
 };
-enum { MENU_CLOSED, MENU_APPS, MENU_CONTROL, MENU_TOOLS };
+enum { MENU_CLOSED, MENU_APPS, MENU_CONTROL, MENU_TOOLS, MENU_SYSTEM, MENU_RESTART, MENU_SHUTDOWN };
+extern int ui_power_request, ui_hot_icon;
+void ui_system_select(int action);
 typedef struct { int x, y, w, h; } ui_rect_t;
 extern int ui_classic, ui_opaque, ui_menu, ui_matches[APP_COUNT], ui_match_count, ui_choice;
 extern char ui_filter[48];
@@ -21,6 +24,22 @@ static inline int ui_contains(ui_rect_t r, int x, int y) {
 
 static inline int ui_resizable(int app) {
     return app==WIN_TYPE_ATAKPAD || app==WIN_TYPE_EXPLORER || app==WIN_TYPE_PUSULA;
+}
+
+enum { UI_CLOSE, UI_MINIMIZE, UI_ZOOM, UI_CONTROLS };
+
+static inline int ui_control_x(int right, int action) {
+    return right-22-27*action;
+}
+
+static inline int ui_window_action(const window_t* win, int x, int y) {
+    int dy=y-win->y-20;
+    if (dy < -12 || dy > 12) return UI_NONE;
+    for (int i=0;i<UI_CONTROLS;i++) {
+        int dx=x-ui_control_x(win->x+win->w,i);
+        if (dx>=-12 && dx<=12 && dx*dx+dy*dy<=144) return i;
+    }
+    return UI_NONE;
 }
 
 static inline int ui_bottom(void) { return ui_classic ? BAR_HEIGHT : DOCK_HEIGHT; }
@@ -42,7 +61,7 @@ static inline ui_rect_t ui_bar_item(int w, int h, int item) {
     if (item == UI_CLOCK) return (ui_rect_t){w-238,3,150,34};
     if (item == UI_NETWORK) return (ui_rect_t){w-82,3,66,34};
     if (item == UI_SEARCH) return w<700 ? (ui_rect_t){w/2-69,5,116,30} : (ui_rect_t){w/2-98,5,196,30};
-    if (item == UI_STATUS) return (ui_rect_t){12,3,112,34};
+    if (item == UI_STATUS) return (ui_rect_t){8,3,176,34};
     static const int order[] = {4,1,3,8,9,2,5,6,7,0};
     ui_rect_t dock = ui_dock(w,h);
     int step = (dock.w-34)/(APP_COUNT+1);
@@ -86,9 +105,37 @@ static inline int ui_launcher_contains(ui_rect_t r, int x, int y) {
     return dy >= 2 && dy < 51 && dx*49 <= 25*(dy-2);
 }
 
+static inline ui_rect_t ui_system_bounds(int h) {
+    return (ui_rect_t){12,ui_classic?h-BAR_HEIGHT-332:48,328,322};
+}
+
+static inline ui_rect_t ui_system_item(int h,int action) {
+    ui_rect_t p=ui_system_bounds(h);
+    return (ui_rect_t){p.x+10,p.y+70+46*(action-UI_APPS)+(action>=UI_RESTART?12:0),308,44};
+}
+
+static inline ui_rect_t ui_power_bounds(int w,int h) {
+    return (ui_rect_t){(w-416)/2,(h-202)/2,416,202};
+}
+
+static inline ui_rect_t ui_power_button(int w,int h,int action) {
+    ui_rect_t p=ui_power_bounds(w,h);
+    return (ui_rect_t){p.x+(action==UI_CANCEL?22:214),p.y+138,180,42};
+}
+
 static inline int ui_hit_test(int w, int h, int menu, int x, int y) {
+    if (menu==MENU_RESTART || menu==MENU_SHUTDOWN) {
+        for (int i=UI_CANCEL;i<=UI_CONFIRM;i++)
+            if (ui_contains(ui_power_button(w,h,i),x,y)) return i;
+        return ui_contains(ui_power_bounds(w,h),x,y) ? UI_MENU_PANEL : UI_NONE;
+    }
+    if (menu==MENU_SYSTEM && ui_contains(ui_system_bounds(h),x,y)) {
+        for (int i=UI_APPS;i<=UI_SHUTDOWN;i++)
+            if (ui_contains(ui_system_item(h,i),x,y)) return i;
+        return UI_MENU_PANEL;
+    }
     if (ui_over_bar(w,h,x,y)) {
-        if (!ui_classic && ui_contains(ui_bar_item(w,h,UI_STATUS),x,y)) return UI_START;
+        if (!ui_classic && ui_contains(ui_bar_item(w,h,UI_STATUS),x,y)) return UI_STATUS;
         if (!ui_classic && ui_contains(ui_bar_item(w,h,UI_SEARCH),x,y)) return UI_SEARCH;
         for (int i=0; i<=UI_NETWORK; i++) {
             ui_rect_t r = ui_bar_item(w,h,i);

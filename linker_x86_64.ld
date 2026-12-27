@@ -125,3 +125,4 @@ SECTIONS
 }
 
 ASSERT(__user_region_end <= 0x00200000, "x86_64 user region exceeds low identity split window")
+ASSERT(__kernel64_end <= 0x00300000, "kernel exceeds UEFI allocation")

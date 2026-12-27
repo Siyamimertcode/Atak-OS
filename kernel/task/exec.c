@@ -1,4 +1,7 @@
 #include "exec.h"
+#ifdef __x86_64__
+#include "x64_paging.h"
+#endif
 #include "fs.h"
 #include "serial.h"
 #include "string.h"
@@ -185,11 +188,10 @@ static int exec_commit_loaded_image(const char* path, exec_address_space_t* out_
     }
     if (final_brk > EXEC_USER_STACK_BASE) return exec_fail(path, "program-break", EXEC_ERR_BOUNDS);
 
-    if (exec_active_space) {
-        exec_unmap_address_space(exec_active_space);
-        exec_active_space = 0;
-    }
+    exec_deactivate_address_space();
 
+    // Failed loads must unmap temporary aliases before releasing their frames.
+    exec_active_space = &temp_space;
     for (uint32_t i = 0; i < load_segment_count; i++) {
         void* phys_base = alloc_physical_pages(segments[i].page_count);
         uint32_t segment_flags = PAGING_FLAG_WRITE;
@@ -208,6 +210,7 @@ static int exec_commit_loaded_image(const char* path, exec_address_space_t* out_
         final_flags = (segments[i].flags & EXEC_ELF_PF_W) != 0U ? PAGING_FLAG_WRITE : 0U;
         if (exec_record_mapping(&temp_space, segments[i].map_base,
                                 (uint32_t)(uintptr_t)phys_base, segments[i].page_count, final_flags) != EXEC_OK) {
+            paging_unmap_user_region(segments[i].map_base, segments[i].map_size);
             free_physical_pages(phys_base, segments[i].page_count);
             exec_release_address_space(&temp_space);
             return exec_fail_segment(path, "record-segment", EXEC_ERR_MEMORY, i);
@@ -245,6 +248,7 @@ static int exec_commit_loaded_image(const char* path, exec_address_space_t* out_
         if (exec_record_mapping(&temp_space, EXEC_USER_STACK_BASE,
                                 (uint32_t)(uintptr_t)stack_phys, EXEC_USER_STACK_PAGES,
                                 PAGING_FLAG_WRITE) != EXEC_OK) {
+            paging_unmap_user_region(EXEC_USER_STACK_BASE, EXEC_USER_STACK_SIZE);
             free_physical_pages(stack_phys, EXEC_USER_STACK_PAGES);
             exec_release_address_space(&temp_space);
             return exec_fail(path, "record-stack", EXEC_ERR_MEMORY);
@@ -261,6 +265,13 @@ static int exec_commit_loaded_image(const char* path, exec_address_space_t* out_
     temp_space.image.segment_count = load_segment_count;
     temp_space.image.image_class = image_class;
     temp_space.valid = 1;
+#ifdef __x86_64__
+    temp_space.page_root = x64_snapshot_elf_root();
+    if (!temp_space.page_root) {
+        exec_release_address_space(&temp_space);
+        return exec_fail(path, "page-root", EXEC_ERR_MEMORY);
+    }
+#endif
 
     exec_release_address_space(out_space);
     *out_space = temp_space;
@@ -288,13 +299,22 @@ void exec_release_address_space(exec_address_space_t* space) {
         space->mapping_count--;
     }
     memset(&space->image, 0, sizeof(space->image));
+#ifdef __x86_64__
+    x64_free_elf_root(space->page_root);
+    space->page_root = 0;
+#endif
     space->valid = 0;
+}
+
+void exec_deactivate_address_space(void) {
+    if (exec_active_space) exec_unmap_address_space(exec_active_space);
+    exec_active_space = 0;
 }
 
 int exec_activate_address_space(const exec_address_space_t* space) {
     if (!space || !space->valid) return EXEC_ERR_INVALID;
     if (exec_active_space == space) return EXEC_OK;
-    if (exec_active_space) exec_unmap_address_space(exec_active_space);
+    exec_deactivate_address_space();
     for (uint32_t i = 0; i < space->mapping_count; i++) {
         const exec_mapping_t* mapping = &space->mappings[i];
         if (paging_map_user_region(mapping->virt_base, mapping->phys_base,

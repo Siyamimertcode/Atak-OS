@@ -2,6 +2,7 @@ BITS 64
 default rel
 
 global x64_isr_default
+global x64_isr_divide
 global x64_isr_invalid_opcode
 global x64_isr_double_fault
 global x64_isr_gpf
@@ -26,6 +27,7 @@ extern user_yield_handler
 extern user_kernel_resume_esp
 extern user_kernel_return_mode
 extern user_current_task_frame_ptr
+extern kernel_pml4
 
 %define X64_FRAME_GPR_SIZE 120
 %define X64_FRAME_META_SIZE 56
@@ -104,15 +106,19 @@ extern user_current_task_frame_ptr
 %%aligned:
     call x64_interrupt_dispatch
 %%done:
+    test byte [rsp + TF_CS], 3
+    jz %%resume
+    cmp qword [rel user_kernel_return_mode], 0
+    jne resume_scheduler
+%%resume:
 %endmacro
 
 %macro ISR_NOERR 2
 %1:
     PUSH_GPRS
     lea rax, [rsp + X64_FRAME_GPR_SIZE]
-    push qword 0
-    lea rbx, [rax + 24]
-    push rbx
+    push qword [rax + 32]
+    push qword [rax + 24]
     push qword [rax + 16]
     push qword [rax + 8]
     push qword [rax + 0]
@@ -135,9 +141,8 @@ extern user_current_task_frame_ptr
 %1:
     PUSH_GPRS
     lea rax, [rsp + X64_FRAME_GPR_SIZE]
-    push qword 0
-    lea rbx, [rax + 32]
-    push rbx
+    push qword [rax + 40]
+    push qword [rax + 32]
     push qword [rax + 24]
     push qword [rax + 16]
     push qword [rax + 8]
@@ -159,7 +164,20 @@ extern user_current_task_frame_ptr
 
 SECTION .text
 
+resume_scheduler:
+    mov qword [rel user_kernel_return_mode], 0
+    mov rsp, [rel user_kernel_resume_esp]
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    sti
+    ret
+
 ISR_NOERR x64_isr_default, 255
+ISR_NOERR x64_isr_divide, 0
 ISR_NOERR x64_isr_invalid_opcode, 6
 ISR_ERR   x64_isr_double_fault, 8
 ISR_ERR   x64_isr_gpf, 13
@@ -222,6 +240,11 @@ x64_run_user_task:
 
 x64_isr_syscall:
     PUSH_GPRS
+    cld
+    ; The loader uses the kernel's staging mappings during spawn.
+    mov r12, cr3
+    lea rax, [rel kernel_pml4]
+    mov cr3, rax
 
     lea rax, [rsp + X64_FRAME_GPR_SIZE]
     push qword [rax + 32]
@@ -249,6 +272,7 @@ x64_isr_syscall:
 .syscall_aligned:
     call syscall_handler
 .syscall_done:
+    mov cr3, r12
 
     cmp qword [rel user_kernel_return_mode], 0
     jne .syscall_return_kernel
@@ -288,6 +312,7 @@ x64_isr_syscall:
 
 x64_isr_user_yield:
     PUSH_GPRS
+    cld
 
     lea rax, [rsp + X64_FRAME_GPR_SIZE]
     push qword [rax + 32]

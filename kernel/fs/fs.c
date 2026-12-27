@@ -1,4 +1,5 @@
 #include "fs.h"
+#include "journal.h"
 #include "string.h"
 #include "storage.h"
 #include "memory_alloc.h"
@@ -7,13 +8,16 @@ extern void vga_print(const char* str);
 extern void vga_print_color(const char* str, uint8_t color);
 extern void vga_println(const char* str);
 extern void vga_print_int(int num);
-#define DIR_SECTOR 2048
-#define DIR_SECTOR_COUNT 8
+#define DIR_SECTOR ATAK_DIR_LBA
+#define DIR_SECTOR_COUNT ATAK_DIR_COUNT
 #define DATA_START_SECTOR 4096
 #define DATA_END_SECTOR 32768
 #define FS_ROOT_INDEX (-1)
 #define FS_INVALID_INDEX (-2)
 disk_fs_node_t dir_cache[MAX_FILES];
+static disk_fs_node_t committed[MAX_FILES];
+static int persistent, formatting, write_failed;
+_Static_assert(sizeof(dir_cache)==ATAK_DIR_COUNT*512, "AtakFS directory size");
 uint8_t sector_buffer[512];
 int current_dir_index = -1;
 
@@ -241,7 +245,7 @@ static int fs_validate() {
                 if (dir_cache[i].lba<dir_cache[j].lba+node_sector_count(&dir_cache[j]) &&
                     dir_cache[j].lba<dir_cache[i].lba+sectors) return 0;
             }
-            if (dir_cache[i].lba != 0 && (dir_cache[i].lba < DATA_START_SECTOR || dir_cache[i].lba + sectors > DATA_END_SECTOR)) {
+            if (dir_cache[i].lba != 0 && (dir_cache[i].lba < DATA_START_SECTOR || dir_cache[i].lba > DATA_END_SECTOR - sectors)) {
                 return 0;
             }
         }
@@ -299,28 +303,58 @@ static void fs_zero_sectors(uint32_t lba, uint32_t count) {
     }
 }
 
-void fs_sync() {
-    for (int i = 0; i < DIR_SECTOR_COUNT; i++) {
-        (void)storage_write_sector(DIR_SECTOR + (uint32_t)i, (uint8_t*)dir_cache + (i * 512));
+int fs_sync(void) {
+    if (persistent) {
+        if (formatting) return 0;
+        if (write_failed || journal_commit((const uint8_t*)dir_cache)) {
+            write_failed=1;
+            memcpy(dir_cache,committed,sizeof(dir_cache));
+            serial_write_line("[fs] metadata commit failed, writes disabled");
+            return -1;
+        }
+        memcpy(committed,dir_cache,sizeof(dir_cache));
+        return 0;
     }
+    for (unsigned i = 0; i < DIR_SECTOR_COUNT; i++) {
+        if (storage_write_sector(DIR_SECTOR + (uint32_t)i, (uint8_t*)dir_cache + (i * 512))) {
+            serial_write_line("[fs] directory write failed");
+            return -1;
+        }
+    }
+    return 0;
 }
 /* Only an entirely blank directory is a new disk. Never format on read error. */
 int init_fs(void) {
     int blank=1;
-    for (int i=0;i<DIR_SECTOR_COUNT;i++) {
+    persistent=storage_get_backend()==STORAGE_BACKEND_NVME;
+    write_failed=0;
+    int pending=persistent ? journal_read((uint8_t*)dir_cache) : 0;
+    if (pending<0) return -1;
+    for (unsigned i=0;i<DIR_SECTOR_COUNT;i++) {
         uint8_t* sector=(uint8_t*)dir_cache+i*512;
-        if (storage_read_sector(DIR_SECTOR+i,sector)!=0) return -1;
+        if (!persistent && storage_read_sector(DIR_SECTOR+i,sector)!=0) return -1;
         for (int j=0;j<512;j++) if (sector[j]) blank=0;
     }
     current_dir_index=FS_ROOT_INDEX;
     if (blank) {
+        if (pending) return -1;
         serial_write_line("[fs] initial format");
+        formatting=1;
         fs_format();
+        formatting=0;
     }
     if (!fs_validate()) return -1;
+    if (persistent) {
+        if (pending) {
+            if (journal_replay((const uint8_t*)dir_cache)) return -1;
+            serial_write_line("[fs] journal recovered");
+        }
+        if (blank && fs_sync()) return -1;
+        memcpy(committed,dir_cache,sizeof(dir_cache));
+    }
     serial_write_line("[fs] mounted");
     fs_sync_packaged_binaries();
-    return 0;
+    return write_failed ? -1 : 0;
 }
 
 int fs_create_file(const char* name) {
@@ -356,8 +390,7 @@ int fs_create_file(const char* name) {
             dir_cache[i].parent_index = parent;
             dir_cache[i].lba = 0;
             memset(dir_cache[i].reserved, 0, sizeof(dir_cache[i].reserved));
-            fs_sync();
-            return 0;
+            return fs_sync();
         }
     }
     serial_write("[fs] create_file full path=");
@@ -398,8 +431,7 @@ int fs_create_dir(const char* name) {
             dir_cache[i].parent_index = parent;
             dir_cache[i].lba = 0;
             memset(dir_cache[i].reserved, 0, sizeof(dir_cache[i].reserved));
-            fs_sync();
-            return 0;
+            return fs_sync();
         }
     }
     serial_write("[fs] create_dir full path=");
@@ -424,14 +456,16 @@ int fs_write_file_raw_by_idx(int idx, const void* data, size_t len) {
 
     if (idx < 0 || idx >= MAX_FILES || dir_cache[idx].flags != FS_NODE_FILE) return -1;
     if (!bytes && len != 0U) return -1;
-    if (len > MAX_FILE_SIZE) len = MAX_FILE_SIZE;
+    if (len > MAX_FILE_SIZE || write_failed) return -1;
+    disk_fs_node_t previous=dir_cache[idx];
     current_sectors = node_sector_count(&dir_cache[idx]);
     old_lba = dir_cache[idx].lba;
     needed_sectors = (uint32_t)((len + 511U) / 512U);
 
     if (needed_sectors != 0) {
-        if (dir_cache[idx].lba == 0 || current_sectors < needed_sectors) {
-            int new_lba = fs_alloc_data_run(needed_sectors, idx);
+        if (persistent || dir_cache[idx].lba == 0 || current_sectors < needed_sectors) {
+            // Keep the last committed extent intact until the new directory is durable.
+            int new_lba = fs_alloc_data_run(needed_sectors, persistent ? -1 : idx);
             if (new_lba == -1) return -1;
             dir_cache[idx].lba = (uint32_t)new_lba;
             moved = (old_lba != 0 && old_lba != dir_cache[idx].lba);
@@ -442,8 +476,8 @@ int fs_write_file_raw_by_idx(int idx, const void* data, size_t len) {
 
     dir_cache[idx].size = (uint32_t)len;
     set_node_sector_count(&dir_cache[idx], needed_sectors);
-    fs_sync();
     if (needed_sectors == 0) {
+        if (fs_sync()) return -1;
         if (old_lba != 0 && current_sectors != 0) fs_zero_sectors(old_lba, current_sectors);
         return 0;
     }
@@ -454,12 +488,23 @@ int fs_write_file_raw_by_idx(int idx, const void* data, size_t len) {
         if (chunk > 512U) chunk = 512U;
         memset(sector_buffer, 0, sizeof(sector_buffer));
         memcpy(sector_buffer, bytes + offset, chunk);
-        if (storage_write_sector(dir_cache[idx].lba + sector, sector_buffer) != 0) return -1;
+        if (storage_write_sector(dir_cache[idx].lba + sector, sector_buffer) != 0) {
+            dir_cache[idx]=previous;
+            if (persistent) write_failed=1;
+            return -1;
+        }
     }
-    if (current_sectors > needed_sectors && dir_cache[idx].lba != 0) {
+    if (fs_sync()) return -1;
+    if (!moved && current_sectors > needed_sectors && dir_cache[idx].lba != 0) {
         fs_zero_sectors(dir_cache[idx].lba + needed_sectors, current_sectors - needed_sectors);
     }
-    if (moved && old_lba != 0) fs_zero_sectors(old_lba, current_sectors);
+    if (moved && old_lba != 0) {
+        for (uint32_t i=0;i<current_sectors;i++) {
+            uint32_t sector=old_lba+i;
+            if (sector<dir_cache[idx].lba || sector>=dir_cache[idx].lba+needed_sectors)
+                fs_zero_sectors(sector,1);
+        }
+    }
     return (int)len;
 }
 
@@ -618,17 +663,16 @@ int fs_delete_file(const char* name) {
     int idx = fs_find_node(name);
     if (idx < 0) return -1;
     if (desktop_anchor(idx) || (dir_cache[idx].flags == FS_NODE_DIR && fs_dir_has_children(idx))) return -1;
-    if (idx >= 0 && dir_cache[idx].flags == FS_NODE_FILE) {
-        uint32_t sectors = node_sector_count(&dir_cache[idx]);
-        if (dir_cache[idx].lba != 0 && sectors != 0) fs_zero_sectors(dir_cache[idx].lba, sectors);
-    }
+    disk_fs_node_t removed=dir_cache[idx];
     dir_cache[idx].flags = 0;
     dir_cache[idx].size = 0;
     dir_cache[idx].lba = 0;
     dir_cache[idx].parent_index = FS_ROOT_INDEX;
     dir_cache[idx].name[0] = '\0';
     memset(dir_cache[idx].reserved, 0, sizeof(dir_cache[idx].reserved));
-    fs_sync();
+    if (fs_sync()) return -1;
+    if (removed.flags==FS_NODE_FILE && removed.lba)
+        fs_zero_sectors(removed.lba,node_sector_count(&removed));
     return 0;
 }
 int fs_move_file(const char* name, const char* target_dir) {
@@ -654,8 +698,7 @@ int fs_move_file(const char* name, const char* target_dir) {
         node->reserved[5]=(uint8_t)(node->parent_index+1);
     }
     node->parent_index = target_idx;
-    fs_sync();
-    return 0;
+    return fs_sync();
 }
 int fs_restore(int idx) {
     int trash=fs_find_node(FS_TRASH);
@@ -678,8 +721,7 @@ int fs_rename(const char* path, const char* new_name) {
     if (fs_find_child(dir_cache[idx].parent_index, new_name, 0) != -1) return -1;
     strncpy(dir_cache[idx].name, new_name, 31);
     dir_cache[idx].name[31] = '\0';
-    fs_sync();
-    return 0;
+    return fs_sync();
 }
 void fs_list_dir() {
     vga_print_color("Name\t\tSize (Bytes)\n", 0x07);

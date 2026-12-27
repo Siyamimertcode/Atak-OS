@@ -37,10 +37,14 @@ def prompt(monitor):
     return buf.split(b"\r\n")[1:-1]
 
 
-def serve(port, send):
+def serve(port, send, *, prefix=b""):
     history = []
     with port.makefile("rb") as stream:
         while request := stream.readline(260):
+            # OVMF mirrors its boot menu to COM2 before the guest takes over.
+            if not request.startswith(prefix):
+                continue
+            request = request[len(prefix):]
             if request.startswith((b"Q", b"I")) and request.endswith(b"\n"):
                 query = request[1:-1].decode("utf-8", "replace")
                 for line in response(query, [] if request.startswith(b"I") else history):
